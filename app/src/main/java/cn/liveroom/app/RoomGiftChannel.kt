@@ -8,9 +8,11 @@ import org.json.JSONObject
 class RoomGiftChannel(private val baseUrl: String = BuildConfig.BILLD_API_URL) {
     private var socket: Socket? = null
 
-    fun listen(token: String, roomId: String, onGift: (RoomGiftBroadcast) -> Unit) {
+    fun listen(token: String, roomId: String, onGift: (RoomGiftBroadcast) -> Unit,
+        onEnded: (forced: Boolean, reason: String) -> Unit = { _, _ -> }) {
         close()
-        val active = IO.socket(baseUrl, IO.Options.builder()
+        // 剥离 /backend 等路径前缀，连接根路径 /socket.io/ 接收礼物广播
+        val active = IO.socket(resolveSocketIoOrigin(baseUrl), IO.Options.builder()
             .setAuth(mapOf("token" to token))
             .setReconnection(true)
             .build())
@@ -24,6 +26,14 @@ class RoomGiftChannel(private val baseUrl: String = BuildConfig.BILLD_API_URL) {
         active.on("giftAccepted") { args ->
             val data = args.firstOrNull() as? JSONObject ?: return@on
             parseRoomGiftBroadcast(data, roomId)?.let(onGift)
+        }
+        active.on("liveForceEnded") { args ->
+            val data = args.firstOrNull() as? JSONObject ?: JSONObject()
+            onEnded(true, data.optString("reason").ifBlank { "管理员已将本场直播强制下播" })
+        }
+        active.on("liveEnded") { args ->
+            val data = args.firstOrNull() as? JSONObject ?: JSONObject()
+            onEnded(false, data.optString("reason").ifBlank { "直播已结束" })
         }
         active.connect()
     }

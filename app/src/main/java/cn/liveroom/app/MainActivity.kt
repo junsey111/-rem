@@ -9,12 +9,15 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Build
 import android.os.SystemClock
+import android.view.ViewGroup
+import androidx.compose.ui.window.DialogWindowProvider
 import org.json.JSONObject
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
@@ -22,8 +25,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
@@ -43,6 +50,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -56,7 +64,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.RocketLaunch
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.CameraAlt
@@ -77,6 +89,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LiveTv
@@ -90,7 +103,6 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -102,9 +114,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -234,7 +243,27 @@ private fun LiveRoomApp() {
     var appUpdate by remember { mutableStateOf<AppUpdate?>(null) }
     var updateError by remember { mutableStateOf<String?>(null) }
     var updating by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableStateOf<Int?>(null) }
+    var pendingInstallApk by remember { mutableStateOf<java.io.File?>(null) }
     var dismissedVersion by remember { mutableIntStateOf(0) }
+    val lifecycleOwner = context as? androidx.lifecycle.LifecycleOwner
+    // 当用户从系统“允许安装未知应用”授权页返回时，自动继续触发 APK 安装
+    DisposableEffect(lifecycleOwner, pendingInstallApk) {
+        val apk = pendingInstallApk
+        val lifecycle = lifecycleOwner?.lifecycle
+        if (apk == null || lifecycle == null) return@DisposableEffect onDispose { }
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME && context.packageManager.canRequestPackageInstalls()) {
+                pendingInstallApk = null
+                updateError = null
+                if (installAppUpdate(context, apk) && appUpdate?.forceUpdate != true) {
+                    appUpdate = null
+                }
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
     val view = LocalView.current
     SideEffect {
         val window = (view.context as? android.app.Activity)?.window
@@ -318,36 +347,91 @@ private fun LiveRoomApp() {
                         context.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName))
                     }
                 },
+                onShowAppUpdate = { update ->
+                    updateError = null
+                    dismissedVersion = 0
+                    appUpdate = update
+                },
             )
         }
         logoutError?.let { message ->
-            AlertDialog(onDismissRequest = { logoutError = null }, title = { Text("退出未完成") },
-                text = { Text(message) }, confirmButton = { TextButton(onClick = { logoutError = null }) { Text("知道了") } })
+            QumiDialog(
+                title = "退出未完成",
+                message = message,
+                onDismiss = { logoutError = null },
+            )
         }
+        // 新版本在线下载与覆盖安装弹窗（支持更新说明、实时下载进度条及强制更新）
         appUpdate?.let { update ->
-            AlertDialog(onDismissRequest = {
-                if (!updating) { dismissedVersion = update.versionCode; appUpdate = null }
-            }, title = { Text("发现新版本 ${update.versionName}") },
-                text = { Text(updateError ?: "新版已自动同步，可直接下载安装。") },
-                confirmButton = { TextButton(onClick = {
-                    if (updating) return@TextButton
+            QumiDialog(
+                title = "发现新版本 ${update.versionName}",
+                dismissEnabled = !updating && !update.forceUpdate,
+                confirmLabel = if (updating) "下载中…" else "安装更新",
+                confirmEnabled = !updating,
+                dismissLabel = if (update.forceUpdate) null else "稍后",
+                onDismiss = {
+                    if (!updating && !update.forceUpdate) {
+                        dismissedVersion = update.versionCode
+                        updateError = null
+                        appUpdate = null
+                    }
+                },
+                onConfirm = {
+                    if (updating) return@QumiDialog
                     updating = true
                     updateError = null
+                    downloadProgress = 0
                     scope.launch {
                         try {
-                            val apk = downloadAppUpdate(context, update)
-                            if (installAppUpdate(context, apk)) appUpdate = null
-                            else updateError = "请在系统页面允许安装，然后返回重试。"
-                        } catch (error: CancellationException) { throw error
+                            val apk = downloadAppUpdate(context, update) { percent ->
+                                downloadProgress = percent
+                            }
+                            if (installAppUpdate(context, apk)) {
+                                pendingInstallApk = null
+                                if (!update.forceUpdate) appUpdate = null
+                            } else {
+                                pendingInstallApk = apk
+                                updateError = "请在系统页面开启「允许安装未知应用」，返回后将自动继续安装。"
+                            }
+                        } catch (error: CancellationException) {
+                            throw error
                         } catch (error: Exception) {
                             updateError = error.message ?: "下载更新失败，请重试"
-                        } finally { updating = false }
+                        } finally {
+                            updating = false
+                        }
                     }
-                }, enabled = !updating) { Text(if (updating) "下载中…" else "安装更新") } },
-                dismissButton = { TextButton(onClick = {
-                    dismissedVersion = update.versionCode
-                    appUpdate = null
-                }, enabled = !updating) { Text("稍后") } })
+                },
+            ) {
+                Text(
+                    update.releaseNotes.ifBlank { "新版已自动同步，可直接下载覆盖安装。" },
+                    color = LiveStyle.muted,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                )
+                if (updating) {
+                    val progress = downloadProgress
+                    if (progress != null) {
+                        LinearProgressIndicator(
+                            progress = { progress / 100f },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = LiveStyle.accent,
+                            trackColor = LiveStyle.accentSoft,
+                        )
+                        Text("正在下载更新包… $progress%", style = MaterialTheme.typography.bodySmall, color = LiveStyle.muted)
+                    } else {
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = LiveStyle.accent,
+                            trackColor = LiveStyle.accentSoft,
+                        )
+                        Text("正在下载更新包…", style = MaterialTheme.typography.bodySmall, color = LiveStyle.muted)
+                    }
+                }
+                updateError?.let { err ->
+                    Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+            }
         }
     }
 }
@@ -440,7 +524,12 @@ private fun AuthScreen(onAuthenticated: (UserSession) -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AuthenticatedApp(session: UserSession, onLogout: () -> Unit, onRequestNotifications: () -> Unit) {
+private fun AuthenticatedApp(
+    session: UserSession,
+    onLogout: () -> Unit,
+    onRequestNotifications: () -> Unit,
+    onShowAppUpdate: (AppUpdate) -> Unit = {},
+) {
     val context = LocalContext.current
     val api = remember { LivePlatformApi() }
     val demoChatState = remember(session.id) { DemoChatState(context, session.id) }
@@ -533,7 +622,7 @@ private fun AuthenticatedApp(session: UserSession, onLogout: () -> Unit, onReque
                 QumiAccountPage.SEARCH -> { selectedTab = searchReturnTab; searchReturnPage }
                 QumiAccountPage.PUBLIC_PROFILE -> { selectedTab = profileReturnTab; profileReturnPage }
                 QumiAccountPage.LEVEL -> QumiAccountPage.MINE
-                QumiAccountPage.TASKS, QumiAccountPage.GUARD, QumiAccountPage.HOST,
+                QumiAccountPage.TASKS, QumiAccountPage.GUARD, QumiAccountPage.HOST, QumiAccountPage.SERVICES,
                 QumiAccountPage.IDENTITY, QumiAccountPage.CONTACTS, QumiAccountPage.EVENTS,
                 QumiAccountPage.ANNOUNCEMENT_DETAIL, QumiAccountPage.VISITORS -> QumiAccountPage.MINE
                 else -> QumiAccountPage.MINE
@@ -553,10 +642,10 @@ private fun AuthenticatedApp(session: UserSession, onLogout: () -> Unit, onReque
     var operationsSummary by remember { mutableStateOf<OperationsSummary?>(null) }
     var operationsUsers by remember { mutableStateOf<OperationsUsers?>(null) }
     var showModeration by remember { mutableStateOf(false) }
-    var showPasswordChange by remember { mutableStateOf(false) }
     var showCoverUpload by remember { mutableStateOf(false) }
     var showRoomChat by remember { mutableStateOf(false) }
-    var showBusiness by remember { mutableStateOf<String?>(null) }
+    var businessTab by remember { mutableStateOf("withdrawals") }
+    var businessTarget by remember { mutableStateOf<Long?>(null) }
     var hostProfile by remember { mutableStateOf<LiveRoom?>(null) }
     var showReferral by remember { mutableStateOf(false) }
     var referralRequestId by remember(session.id) { mutableStateOf<String?>(null) }
@@ -1126,8 +1215,9 @@ private fun AuthenticatedApp(session: UserSession, onLogout: () -> Unit, onReque
         } catch (_: Exception) { approvedVideoPublisher = false }
     }
 
-    LaunchedEffect(session.token, selectedTab, discoveryComposerVisible) {
-        if (selectedTab != 0 || discoveryComposerVisible) return@LaunchedEffect
+    LaunchedEffect(session.token, selectedTab, discoveryComposerVisible, activeRoom == null) {
+        // 已进入直播间时暂停大厅列表轮询，避免后台定时网络请求干扰拉流与渲染
+        if (selectedTab != 0 || discoveryComposerVisible || activeRoom != null) return@LaunchedEffect
         while (true) {
             try {
                 rooms = api.liveRooms().map { item -> LiveRoom(item.host, item.title, item.creatorId, item.roomId,
@@ -1484,31 +1574,32 @@ private fun AuthenticatedApp(session: UserSession, onLogout: () -> Unit, onReque
         }
     }
 
+    // 合并房内连麦席位与自身连麦状态轮询，避免观众每 3 秒重复请求两次同一接口
     LaunchedEffect(activeRoom?.stream, session.token, session.id, activeMatchId) {
         hostCohostLiveKit = false
-        val room = activeRoom ?: return@LaunchedEffect
-        if (activeMatchId != null) return@LaunchedEffect
-        val liveId = room.stream.toLongOrNull() ?: return@LaunchedEffect
-        while (true) {
-            try {
-                hostCohostLiveKit = api.cohosts(session.token, liveId).any { cohostSeatNeedsLiveKit(it.status) }
-            } catch (error: CancellationException) { throw error
-            } catch (_: Exception) { }
-            kotlinx.coroutines.delay(3_000)
-        }
-    }
-
-    LaunchedEffect(activeRoom?.stream, session.token, activeMatchId) {
         cohostMode = null
         cohostKnown = false
         val room = activeRoom ?: return@LaunchedEffect
-        if (room.creatorId == session.id) return@LaunchedEffect
+        val isHost = room.creatorId == session.id
+        if (activeMatchId != null) {
+            if (!isHost) cohostKnown = true
+            return@LaunchedEffect
+        }
         val liveId = room.stream.toLongOrNull() ?: return@LaunchedEffect
         while (true) {
-            try { cohostMode = if (activeMatchId == null) api.cohosts(session.token,liveId).firstOrNull { it.userId==session.id && it.status=="ACCEPTED" }?.mode else null }
-            catch(e:CancellationException){throw e}catch(_:Exception){cohostMode=null}
-            cohostKnown = true
-            kotlinx.coroutines.delay(3000)
+            try {
+                val seats = api.cohosts(session.token, liveId)
+                hostCohostLiveKit = seats.any { cohostSeatNeedsLiveKit(it.status) }
+                if (!isHost) {
+                    cohostMode = seats.firstOrNull { it.userId == session.id && it.status == "ACCEPTED" }?.mode
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                if (!isHost) cohostMode = null
+            }
+            if (!isHost) cohostKnown = true
+            kotlinx.coroutines.delay(3_000)
         }
     }
 
@@ -1593,7 +1684,7 @@ private fun AuthenticatedApp(session: UserSession, onLogout: () -> Unit, onReque
         giftCelebration = null
         showRoomChat=false
         showCohost=false
-        showBusiness=null
+        businessTarget = null
         cohostMode=null
         val room = activeRoom ?: return
         scope.launch {
@@ -1628,6 +1719,17 @@ private fun AuthenticatedApp(session: UserSession, onLogout: () -> Unit, onReque
                 notify("离开直播失败 · ${error.message ?: "请求失败"}")
             }
         }
+    }
+
+    fun openBusiness(tab: String, target: Long? = null) {
+        if (activeRoom != null) {
+            leaveRoom()
+            activeRoom = null
+        }
+        businessTab = tab
+        businessTarget = target
+        selectedTab = 4
+        accountPage = QumiAccountPage.SERVICES
     }
 
     fun switchRoom(direction: Int) {
@@ -1839,27 +1941,78 @@ private fun AuthenticatedApp(session: UserSession, onLogout: () -> Unit, onReque
     }
 
     Scaffold(
-        modifier = Modifier.fillMaxSize().background(NightInk),
-        containerColor = NightInk,
+        modifier = Modifier.fillMaxSize().background(LiveStyle.canvas),
+        containerColor = LiveStyle.canvas,
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
             if (!momentComposerVisible && !discoveryComposerVisible && ((selectedTab != 3 && selectedTab != 4) || accountPage == QumiAccountPage.MINE)) {
                 val titles = listOf("发现", "动态", "直播", "消息", "我的") + if (canManageOperations) listOf("运营") else emptyList()
-                val icons = listOf(Icons.Rounded.Explore, Icons.Rounded.RocketLaunch, Icons.Rounded.PlayArrow, Icons.Outlined.Forum, Icons.Rounded.AccountCircle, Icons.Rounded.Shield)
-                Row(Modifier.fillMaxWidth().background(Color.White).navigationBarsPadding().height(66.dp), verticalAlignment = Alignment.CenterVertically) {
-                    titles.forEachIndexed { index, title ->
-                        Column(Modifier.weight(1f).fillMaxHeight().clickable {
-                            selectedTab = index; accountPage = QumiAccountPage.MINE; openImMessagePage = false
-                        }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                            Box(Modifier.size(33.dp).then(if (index == 2) Modifier.shadow(5.dp, RoundedCornerShape(8.dp),
-                                ambientColor = Color(0xFF9A79F8), spotColor = Color(0xFF9A79F8)).clip(RoundedCornerShape(8.dp))
-                                .background(Brush.linearGradient(listOf(Color(0xFF9A79F8), Color(0xFF6233E3)))) else Modifier),
-                                contentAlignment = Alignment.Center) {
-                                Icon(icons[index], contentDescription = title, modifier = Modifier.size(if (index == 2) 25.dp else 23.dp),
-                                    tint = if (index == 2) Color.White else if (selectedTab == index) Color(0xFF7044D8) else Color(0xFFBFC0CB))
+                val activeIcons = listOf(Icons.Rounded.Explore, Icons.Rounded.RocketLaunch, Icons.Rounded.PlayArrow, Icons.Rounded.Forum, Icons.Rounded.AccountCircle, Icons.Rounded.Shield)
+                val inactiveIcons = listOf(Icons.Outlined.Explore, Icons.Outlined.RocketLaunch, Icons.Rounded.PlayArrow, Icons.Outlined.Forum, Icons.Outlined.AccountCircle, Icons.Outlined.Shield)
+                val unreadInteractions = latestInteractionIds.count { it !in seenInteractionIds }
+                // 底部主导航：顶部 1.dp 细分割线，宽屏居中限宽，消息 Tab 展示未读互动角标
+                Column(Modifier.fillMaxWidth().background(LiveStyle.surface)) {
+                    HorizontalDivider(thickness = 1.dp, color = LiveStyle.line)
+                    Box(Modifier.fillMaxWidth().navigationBarsPadding(), contentAlignment = Alignment.Center) {
+                        Row(
+                            Modifier.fillMaxWidth().widthIn(max = 640.dp).height(64.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            titles.forEachIndexed { index, title ->
+                                val active = selectedTab == index
+                                Column(
+                                    Modifier.weight(1f).fillMaxHeight()
+                                        .qumiPressClickable(pressedScale = 0.94f) {
+                                            selectedTab = index
+                                            accountPage = QumiAccountPage.MINE
+                                            openImMessagePage = false
+                                        },
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
+                                ) {
+                                    if (index == 2) {
+                                        Box(
+                                            Modifier.size(width = 42.dp, height = 32.dp)
+                                                .shadow(if (active) 8.dp else 4.dp, RoundedCornerShape(11.dp), ambientColor = LiveStyle.accent, spotColor = LiveStyle.accent)
+                                                .clip(RoundedCornerShape(11.dp))
+                                                .background(LiveStyle.accentGradientBrush),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(activeIcons[index], contentDescription = title, modifier = Modifier.size(22.dp), tint = Color.White)
+                                        }
+                                    } else {
+                                        Box(contentAlignment = Alignment.TopEnd) {
+                                            Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    if (active) activeIcons[index] else inactiveIcons[index],
+                                                    contentDescription = title,
+                                                    modifier = Modifier.size(23.dp),
+                                                    tint = if (active) LiveStyle.accent else LiveStyle.subtle,
+                                                )
+                                            }
+                                            if (index == 3 && unreadInteractions > 0) {
+                                                Text(
+                                                    if (unreadInteractions > 99) "99+" else unreadInteractions.toString(),
+                                                    Modifier.clip(CircleShape)
+                                                        .background(LiveStyle.live)
+                                                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                                                    color = Color.White,
+                                                    fontSize = 9.sp,
+                                                    lineHeight = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        title,
+                                        color = if (active) LiveStyle.ink else LiveStyle.muted,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                    )
+                                }
                             }
-                            Spacer(Modifier.height(3.dp))
-                            Text(title, color = if (index == 2 || selectedTab == index) Color(0xFF2F2C37) else Color(0xFF676975), fontSize = 10.sp)
                         }
                     }
                 }
@@ -1876,10 +2029,10 @@ private fun AuthenticatedApp(session: UserSession, onLogout: () -> Unit, onReque
         } else {
         val discoveryFadeHeight = with(LocalDensity.current) { 250.dp.toPx() }
         val discoveryBackdrop = if (selectedTab == 0) Modifier
-            .background(Brush.horizontalGradient(listOf(Color(0xFFE3DDFF), Color(0xFFD7E9FF))))
-            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.White), endY = discoveryFadeHeight))
+            .background(LiveStyle.headerAuroraBrush)
+            .background(Brush.verticalGradient(listOf(Color.Transparent, LiveStyle.canvas), endY = discoveryFadeHeight))
         else Modifier
-        Column(Modifier.fillMaxSize().padding(padding).background(Color.White).then(discoveryBackdrop)) {
+        Column(Modifier.fillMaxSize().padding(padding).background(LiveStyle.canvas).then(discoveryBackdrop)) {
             if (selectedTab == 0) {
                 QumiDiscoveryHeader(
                     section = discoverySection,
@@ -1891,7 +2044,17 @@ private fun AuthenticatedApp(session: UserSession, onLogout: () -> Unit, onReque
             pendingGift?.let { pending ->
                 PendingGiftNotice(pending, giftLoading, onRetry = { submitGift(pending) })
             }
-            when (selectedTab) {
+            AnimatedContent(
+                targetState = Triple(
+                    selectedTab,
+                    if (selectedTab == 3 || selectedTab == 4) accountPage else QumiAccountPage.MINE,
+                    if (selectedTab == 3) openImMessagePage else false,
+                ),
+                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                label = "mainContentTransition",
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            ) { (tab, page, imPage) ->
+            when (tab) {
                 0 -> Box(Modifier.fillMaxSize()) {
                   if (discoverySection == 1) DiscoveryLiveScreen(
                     rooms = rooms,
@@ -1973,7 +2136,7 @@ private fun AuthenticatedApp(session: UserSession, onLogout: () -> Unit, onReque
                     showStartButton = true,
                     onRefresh = { refreshKey++ },
                 )
-                3 -> when (accountPage) {
+                3 -> when (page) {
                     QumiAccountPage.SEARCH -> QumiUserSearchScreen(
                         token = session.token,
                         onBack = { selectedTab = searchReturnTab; accountPage = searchReturnPage },
@@ -2024,7 +2187,7 @@ private fun AuthenticatedApp(session: UserSession, onLogout: () -> Unit, onReque
                         token = session.token,
                         onBack = { accountPage = QumiAccountPage.MINE },
                     )
-                    else -> if (!openImMessagePage) QumiMessagesHomeScreen(
+                    else -> if (!imPage) QumiMessagesHomeScreen(
                         token = session.token,
                         ready = openImReady,
                         busy = openImBusy,
@@ -2147,7 +2310,7 @@ private fun AuthenticatedApp(session: UserSession, onLogout: () -> Unit, onReque
                     onVerifyGift = verifyDmGift,
                     )
                 }
-                4 -> when (accountPage) {
+                4 -> when (page) {
                     QumiAccountPage.PUBLIC_PROFILE -> publicProfileId?.let { targetId ->
                         QumiPublicProfileScreen(
                             token = session.token,
@@ -2178,7 +2341,7 @@ private fun AuthenticatedApp(session: UserSession, onLogout: () -> Unit, onReque
                         onWallet = { accountPage = QumiAccountPage.WALLET },
                         onBalanceDetails = { accountPage = QumiAccountPage.BALANCE },
                         onSettings = { accountPage = QumiAccountPage.SETTINGS },
-                        onBusiness = { accountPage = QumiAccountPage.HOST },
+                        onBusiness = { openBusiness("withdrawals") },
                         onReferral = { accountPage = QumiAccountPage.REFERRAL },
                         onLevel = { accountPage = QumiAccountPage.LEVEL },
                         onMyPosts = { accountPage = QumiAccountPage.POSTS },
@@ -2220,7 +2383,7 @@ private fun AuthenticatedApp(session: UserSession, onLogout: () -> Unit, onReque
                         onBack = { accountPage = QumiAccountPage.MINE }, onApply = { accountPage = QumiAccountPage.IDENTITY },
                         onRefresh = { refreshKey++ },
                         onBills = { billsCategory = it; billsReturnPage = QumiAccountPage.WALLET; accountPage = QumiAccountPage.BILLS },
-                        onWithdraw = { showBusiness = "withdrawals" },
+                        onWithdraw = { openBusiness("withdrawals") },
                     )
                     QumiAccountPage.BILLS -> QumiBillsScreen(
                         session = session, api = api, initialCategory = billsCategory,
@@ -2256,13 +2419,16 @@ private fun AuthenticatedApp(session: UserSession, onLogout: () -> Unit, onReque
                         onBack = { accountPage = QumiAccountPage.MINE },
                         onSupport = { if (supportContact != null) openSupportChat() else notify("客服暂不可用，请稍后重试") },
                     )
+                    // 修改密码独立页面，返回设置页
+                    QumiAccountPage.PASSWORD -> PasswordScreen(session.token, onBack = { accountPage = QumiAccountPage.SETTINGS }, onChanged = onLogout)
                     QumiAccountPage.ABOUT -> QumiAboutScreen(onBack = { accountPage = QumiAccountPage.SETTINGS })
                     QumiAccountPage.SETTINGS -> QumiSettingsScreen(
                         token = session.token,
                         onBack = { accountPage = QumiAccountPage.MINE },
                         onBlacklist = { accountPage = QumiAccountPage.BLACKLIST },
-                        onChangePassword = { showPasswordChange = true },
+                        onChangePassword = { accountPage = QumiAccountPage.PASSWORD },
                         onLogout = onLogout,
+                        onShowAppUpdate = onShowAppUpdate,
                     )
                     QumiAccountPage.NOTIFICATIONS -> QumiNotificationSettingsScreen(
                         token = session.token,
@@ -2311,6 +2477,13 @@ private fun AuthenticatedApp(session: UserSession, onLogout: () -> Unit, onReque
                         onBack = { accountPage = QumiAccountPage.MINE },
                         onApply = { accountPage = QumiAccountPage.IDENTITY },
                     )
+                    QumiAccountPage.SERVICES -> QumiBusinessServicesScreen(
+                        session = session,
+                        api = api,
+                        initialTab = businessTab,
+                        reportTarget = businessTarget,
+                        onBack = { businessTarget = null; accountPage = QumiAccountPage.MINE },
+                    )
                     QumiAccountPage.IDENTITY -> QumiCreatorVerificationScreen(
                         session = session,
                         onBack = { accountPage = QumiAccountPage.MINE },
@@ -2348,7 +2521,7 @@ private fun AuthenticatedApp(session: UserSession, onLogout: () -> Unit, onReque
                         onProfile = { accountPage = QumiAccountPage.PROFILE },
                         onWallet = { accountPage = QumiAccountPage.WALLET },
                         onBalanceDetails = { accountPage = QumiAccountPage.BALANCE },
-                        onSettings = { accountPage = QumiAccountPage.SETTINGS }, onBusiness = { accountPage = QumiAccountPage.HOST },
+                        onSettings = { accountPage = QumiAccountPage.SETTINGS }, onBusiness = { openBusiness("withdrawals") },
                         onReferral = { accountPage = QumiAccountPage.REFERRAL },
                         onLevel = { accountPage = QumiAccountPage.LEVEL },
                         onMyPosts = { accountPage = QumiAccountPage.POSTS },
@@ -2365,6 +2538,7 @@ private fun AuthenticatedApp(session: UserSession, onLogout: () -> Unit, onReque
                     onRefresh = { operationsRefresh++ }, onPage = { operationsPage = it },
                     onModeration = { showModeration = true },
                 )
+            }
             }
         }
         }
@@ -2428,13 +2602,15 @@ private fun AuthenticatedApp(session: UserSession, onLogout: () -> Unit, onReque
         showGiftRecharge = false; showGiftRechargeQr = true
     })
     if (showGiftRechargeQr) DisplayQrDialog(DisplayQrKind.SUPPORT, onDismiss = { showGiftRechargeQr = false })
-    if (showPasswordChange) PasswordSheet(session.token, onDismiss = { showPasswordChange = false }, onChanged = onLogout)
     blockTarget?.let { target ->
-        AlertDialog(
-            onDismissRequest = { if (!blockBusy) blockTarget = null },
-            title = { Text("屏蔽 ${target.username}？") },
-            text = { Text("该用户会加入黑名单。你可以之后在设置中解除屏蔽。") },
-            confirmButton = { TextButton(enabled = !blockBusy, onClick = {
+        QumiConfirmSheet(
+            title = "屏蔽 ${target.username}？",
+            message = "该用户会加入黑名单。你可以之后在设置中解除屏蔽。",
+            confirmLabel = "屏蔽",
+            busy = blockBusy,
+            destructive = true,
+            onDismiss = { if (!blockBusy) blockTarget = null },
+            onConfirm = {
                 blockBusy = true
                 scope.launch {
                     runCatching { api.setBlocked(session.token, target.id, true) }
@@ -2449,12 +2625,10 @@ private fun AuthenticatedApp(session: UserSession, onLogout: () -> Unit, onReque
                         .onFailure { notify(it.message ?: "屏蔽失败，请重试") }
                     blockBusy = false
                 }
-            }) { Text(if (blockBusy) "处理中" else "屏蔽") } },
-            dismissButton = { TextButton(enabled = !blockBusy, onClick = { blockTarget = null }) { Text("取消") } },
+            },
         )
     }
     if (showCoverUpload) ProfileCoverUploadSheet(session,api,onDismiss={showCoverUpload=false;refreshKey++})
-    if(activeRoom==null)showBusiness?.let { BusinessSheet(session,api,it,onDismiss={showBusiness=null}) }
     if (showModeration && canManageOperations) ModerationPanel(session, onDismiss = { showModeration = false; operationsRefresh++ })
 
     playingVideo?.let { file -> DmVideoPlayerDialog(file) { playingVideo = null } }
@@ -2466,9 +2640,51 @@ private fun AuthenticatedApp(session: UserSession, onLogout: () -> Unit, onReque
     activeRoom?.let { room ->
         Dialog(
             onDismissRequest = { leaveRoom() },
-            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+            // 适配系统栏边界（decorFitsSystemWindows = true），防止直播间全屏 Dialog 在平板上向底部溢出并被手势栏裁切
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = true),
         ) {
+            val roomDialogView = LocalView.current
+            val roomDensity = LocalDensity.current
+            var roomViewportHeightPx by remember { mutableIntStateOf(0) }
+            SideEffect {
+                (roomDialogView.parent as? DialogWindowProvider)?.window?.apply {
+                    setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                    setBackgroundDrawableResource(android.R.color.black)
+                    @Suppress("DEPRECATION")
+                    statusBarColor = android.graphics.Color.BLACK
+                    @Suppress("DEPRECATION")
+                    navigationBarColor = android.graphics.Color.BLACK
+                    WindowCompat.getInsetsController(this, decorView).apply {
+                        isAppearanceLightStatusBars = false
+                        isAppearanceLightNavigationBars = false
+                    }
+                }
+            }
+            // 读取宿主 android:id/content 的真实可视高度，并仅在附着时设置 adjustResize，避免重排期间输入法动画被取消
+            DisposableEffect(roomDialogView) {
+                val dialogWindow = (roomDialogView.parent as? DialogWindowProvider)?.window
+                @Suppress("DEPRECATION")
+                dialogWindow?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+                val contentFrame = dialogWindow
+                    ?.findViewById<android.view.View>(android.R.id.content)
+                    ?: (roomDialogView.parent?.parent as? android.view.View)
+                val listener = android.view.View.OnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
+                    val h = bottom - top
+                    if (h > 0 && h != roomViewportHeightPx) roomViewportHeightPx = h
+                }
+                if (contentFrame != null) {
+                    if (contentFrame.height > 0) roomViewportHeightPx = contentFrame.height
+                    contentFrame.addOnLayoutChangeListener(listener)
+                }
+                onDispose { contentFrame?.removeOnLayoutChangeListener(listener) }
+            }
+            val viewportModifier = if (roomViewportHeightPx > 0) {
+                Modifier.fillMaxWidth().height(with(roomDensity) { roomViewportHeightPx.toDp() })
+            } else {
+                Modifier.fillMaxSize()
+            }
             LiveAppTheme(colorScheme = darkColorScheme(primary = LiveStyle.accent, onPrimary = Color.White, primaryContainer = Color(0xFF3D2869), onPrimaryContainer = Color.White, surface = Color(0xFF202126), background = Color.Black)) {
+            Box(viewportModifier) {
             RoomSheet(
                 session = session,
                 api = api,
@@ -2516,7 +2732,7 @@ private fun AuthenticatedApp(session: UserSession, onLogout: () -> Unit, onReque
                 },
                 onCohost = { showCohost = true },
                 onRoomChat = { showRoomChat = true },
-                onReport = { showBusiness = "reports" },
+                onReport = { openBusiness("reports", room.creatorId) },
                 matchLoading = matchLoading,
                 opponents = rooms.filter { it.creatorId != session.id },
                 onClose = { leaveRoom() },
@@ -2571,9 +2787,9 @@ private fun AuthenticatedApp(session: UserSession, onLogout: () -> Unit, onReque
                     }
                 },
             )
-            showBusiness?.let { BusinessSheet(session,api,it,room.creatorId,onDismiss={showBusiness=null}) }
             if(showCohost)room.stream.toLongOrNull()?.let { liveId -> CohostSheet(session,liveId,room.creatorId==session.id,api,onDismiss={showCohost=false},onChanged={}) }
             if(showRoomChat)RoomChatSheet(session,api,room.stream,onDismiss={showRoomChat=false})
+            }
             }
         }
     }
@@ -2651,18 +2867,27 @@ private fun AuthenticatedApp(session: UserSession, onLogout: () -> Unit, onReque
 
 @Composable
 private fun PendingGiftNotice(pending: PendingGift, busy: Boolean, onRetry: () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("给 ${pending.hostName} 的${pending.giftName} · ${pending.coins} 金币", style = MaterialTheme.typography.bodyMedium)
-        Text("结果尚未确认。重试会核实原送礼，不会重复扣币。", style = MaterialTheme.typography.bodySmall)
-        TextButton(onClick = onRetry, enabled = !busy) { Text(if (busy) "正在核实…" else "重试并核实原送礼") }
+    Box(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp)) {
+        QumiLiveNoticeBanner(
+            text = "给 ${pending.hostName} 的${pending.giftName}（${pending.coins} 金币）尚未确认，重试会核实原单且不重复扣币",
+            actionLabel = if (busy) "核实中" else "核实原单",
+            actionEnabled = !busy,
+            onAction = onRetry,
+        )
     }
 }
 
 @Composable
 private fun TopBar(title: String, onRefresh: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
-        IconButton(onClick = onRefresh) { Icon(Icons.Rounded.Refresh, contentDescription = "刷新内容") }
+    val metrics = rememberQumiLayoutMetrics()
+    Column(Modifier.fillMaxWidth().background(LiveStyle.surface)) {
+        QumiResponsiveContainer(metrics.feedMaxWidth) {
+            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, Modifier.weight(1f), color = LiveStyle.ink, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                IconButton(onClick = onRefresh) { Icon(Icons.Rounded.Refresh, contentDescription = "刷新内容", tint = LiveStyle.ink) }
+            }
+        }
+        HorizontalDivider(thickness = 1.dp, color = LiveStyle.line)
     }
 }
 
@@ -2673,35 +2898,42 @@ private fun QumiDiscoveryHeader(
     showPublishVideo: Boolean,
     onPublishVideo: () -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth()) {
+    val metrics = rememberQumiLayoutMetrics()
+    QumiResponsiveContainer(metrics.feedMaxWidth) {
         Row(
-            Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 20.dp),
+            Modifier.fillMaxWidth().height(58.dp).padding(horizontal = metrics.horizontalMargin),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             listOf("视频", "直播").forEachIndexed { index, title ->
+                val selected = section == index
                 Column(
-                    Modifier.clickable { onSection(index) }.padding(end = 28.dp),
+                    Modifier.qumiPressClickable { onSection(index) }.padding(end = 26.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Text(title, fontSize = if (section == index) 21.sp else 17.sp,
-                        fontWeight = if (section == index) FontWeight.Bold else FontWeight.Medium,
-                        color = if (section == index) Ink else Fog)
-                    Spacer(Modifier.height(7.dp))
-                    Spacer(Modifier.width(26.dp).height(3.dp).clip(CircleShape)
-                        .background(if (section == index) Color(0xFF7044D8) else Color.Transparent))
+                    Text(
+                        title,
+                        fontSize = if (selected) 21.sp else 17.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selected) LiveStyle.ink else LiveStyle.muted,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Spacer(
+                        Modifier.width(24.dp).height(3.dp).clip(CircleShape)
+                            .background(if (selected) LiveStyle.accent else Color.Transparent),
+                    )
                 }
             }
             Spacer(Modifier.weight(1f))
-            if (section == 0 && showPublishVideo) Button(
-                onClick = onPublishVideo,
-                modifier = Modifier.height(32.dp),
-                shape = RoundedCornerShape(8.dp),
-                contentPadding = PaddingValues(horizontal = 11.dp),
-                colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color(0xFF7044D8)),
+            if (section == 0 && showPublishVideo) Row(
+                Modifier.height(34.dp).clip(CircleShape)
+                    .background(LiveStyle.accentGradientBrush)
+                    .qumiPressClickable(onClick = onPublishVideo)
+                    .padding(horizontal = 13.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                Icon(Icons.Rounded.Videocam, contentDescription = null, modifier = Modifier.size(17.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("发布视频", fontSize = 12.sp)
+                Icon(Icons.Rounded.Videocam, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color.White)
+                Text("发布视频", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -2717,36 +2949,54 @@ private fun DiscoveryLiveScreen(
     onSample: (Int) -> Unit,
     onRefresh: () -> Unit,
 ) {
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(2),
+    val metrics = rememberQumiLayoutMetrics()
+    QumiPullToRefreshBox(
+        isRefreshing = loading && rooms.isNotEmpty(),
+        onRefresh = onRefresh,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 24.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (loading) item(span = { GridItemSpan(maxLineSpan) }) {
-            LinearProgressIndicator(Modifier.fillMaxWidth(), color = Color(0xFF7044D8))
-        }
-        if (error != null) item(span = { GridItemSpan(maxLineSpan) }) {
-            TextButton(onClick = onRefresh) { Text("直播列表暂时无法更新，点击重试") }
-        }
-        if (!loading && rooms.isEmpty()) items(LivePlaceholderCovers.size) { index -> SampleRoomTile(index) { onSample(index) } }
-        items(rooms, key = { it.stream }) { room ->
-            RoomTile(room, onClick = { onJoin(room) }, onHost = { onHost(room) })
+        QumiResponsiveContainer(metrics.feedMaxWidth, modifier = Modifier.fillMaxSize()) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(metrics.gridColumns),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = metrics.horizontalMargin, end = metrics.horizontalMargin, top = 8.dp, bottom = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (loading && rooms.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                    QumiCardGridSkeleton(columns = metrics.gridColumns, rows = 2)
+                }
+                if (error != null) item(span = { GridItemSpan(maxLineSpan) }) {
+                    QumiStatusCard(
+                        icon = Icons.Rounded.Info,
+                        title = "直播列表暂时无法更新",
+                        subtitle = error,
+                        actionLabel = "点击重试",
+                        onAction = onRefresh,
+                    )
+                }
+                if (!loading && rooms.isEmpty()) items(LivePlaceholderCovers.size) { index -> SampleRoomTile(index) { onSample(index) } }
+                items(rooms, key = { it.stream }) { room ->
+                    RoomTile(room, onClick = { onJoin(room) }, onHost = { onHost(room) })
+                }
+            }
         }
     }
 }
 
 @Composable
 private fun LiveStartPill(onStart: () -> Unit, starting: Boolean) {
-    Row(Modifier.height(30.dp).clip(CircleShape)
-        .background(Brush.horizontalGradient(listOf(Color(0xFF9CEEFF), Color(0xFF9DF0C9))))
-        .clickable(enabled = !starting, onClick = onStart)
-        .padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (starting) CircularProgressIndicator(Modifier.size(17.dp), color = Color(0xFF157A86), strokeWidth = 2.dp)
-        else Icon(Icons.Rounded.Videocam, contentDescription = null, tint = Color(0xFF0DABD1), modifier = Modifier.size(19.dp))
-        Text(if (starting) "检查中" else "开播", color = Color(0xFF1A2A31), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    Row(
+        Modifier.height(36.dp).clip(CircleShape)
+            .background(LiveStyle.accentGradientBrush)
+            .qumiPressClickable(enabled = !starting, onClick = onStart)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (starting) CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+        else Icon(Icons.Rounded.Videocam, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+        Text(if (starting) "准备中…" else "发起直播", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -2763,99 +3013,147 @@ private fun LiveScreen(
     showStartButton: Boolean,
     onRefresh: () -> Unit,
 ) {
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(2),
-        modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(
-            0f to Color(0xFFDEDAFF),
-            0.22f to Color(0xFFEBE9FF),
-            0.42f to NightInk,
-            1f to NightInk,
-        )),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 28.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+    val metrics = rememberQumiLayoutMetrics()
+    QumiPullToRefreshBox(
+        isRefreshing = loading && rooms.isNotEmpty(),
+        onRefresh = onRefresh,
+        modifier = Modifier.fillMaxSize().background(LiveStyle.canvas),
     ) {
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("正在直播", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                IconButton(onClick = onRefresh, enabled = !loading) { Icon(Icons.Rounded.Refresh, contentDescription = "刷新直播") }
-                if (showStartButton) LiveStartPill(onStart, starting)
-            }
-        }
-        if (loading) item(span = { GridItemSpan(maxLineSpan) }) {
-            LinearProgressIndicator(Modifier.fillMaxWidth(), color = Coral, trackColor = NightSurfaceRaised)
-        }
-        if (error != null) item(span = { GridItemSpan(maxLineSpan) }) {
-            if (rooms.isEmpty()) {
-                Text("直播服务暂时无法连接，可点右上角刷新", Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                    style = MaterialTheme.typography.bodySmall, color = Fog)
-            } else {
-                Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("直播列表未更新", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text(error, style = MaterialTheme.typography.bodyMedium, color = Fog)
+        QumiResponsiveContainer(metrics.feedMaxWidth, modifier = Modifier.fillMaxSize()) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(metrics.gridColumns),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = metrics.horizontalMargin, end = metrics.horizontalMargin, top = 12.dp, bottom = 28.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    // 专属直播大厅顶部英雄区，与「发现」页区分开播入口和实时氛围
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .qumiCard(LiveStyle.radiusLarge)
+                            .background(LiveStyle.headerAuroraBrush, shape = RoundedCornerShape(LiveStyle.radiusLarge))
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("现场直播大厅", color = LiveStyle.ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                if (rooms.isNotEmpty()) "${rooms.size} 位主播正在现场互动" else "连麦互动 · 一键开启专属直播间",
+                                color = LiveStyle.muted,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Box(
+                            Modifier.size(36.dp).clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.72f))
+                                .qumiPressClickable(enabled = !loading, onClickLabel = "刷新直播", onClick = onRefresh),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "刷新直播", tint = LiveStyle.ink, modifier = Modifier.size(19.dp))
+                        }
+                        if (showStartButton) LiveStartPill(onStart, starting)
+                    }
                 }
-            }
-        }
-        if (!loading && rooms.isEmpty()) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text("发现主播", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text("暂无可进入的直播间", style = MaterialTheme.typography.bodySmall, color = Fog)
+                if (loading && rooms.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                    QumiCardGridSkeleton(columns = metrics.gridColumns, rows = 2)
                 }
+                if (error != null) item(span = { GridItemSpan(maxLineSpan) }) {
+                    QumiStatusCard(
+                        icon = Icons.Rounded.Info,
+                        title = if (rooms.isEmpty()) "直播服务暂时无法连接" else "直播列表未更新",
+                        subtitle = if (rooms.isEmpty()) "下拉刷新或点击右侧重试连接" else error,
+                        actionLabel = "重试",
+                        onAction = onRefresh,
+                    )
+                }
+                if (!loading && rooms.isEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text("推荐演示直播间", color = LiveStyle.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text("当前暂无在线房间，可先体验演示现场或点击「发起直播」", color = LiveStyle.muted, fontSize = 12.sp)
+                        }
+                    }
+                    items(LivePlaceholderCovers.size) { index -> SampleRoomTile(index) { onSample(index) } }
+                }
+                items(rooms, key = { it.stream }) { room -> RoomTile(room, onClick = { onJoin(room) }, onHost = { onHost(room) }) }
             }
-            items(LivePlaceholderCovers.size) { index -> SampleRoomTile(index) { onSample(index) } }
         }
-        items(rooms, key = { it.stream }) { room -> RoomTile(room, onClick = { onJoin(room) }, onHost = { onHost(room) }) }
     }
 }
 
 @Composable
 private fun RoomTile(room: LiveRoom, onClick: () -> Unit, onHost: () -> Unit) {
-    Box(Modifier.fillMaxWidth().aspectRatio(0.78f).clip(RoundedCornerShape(6.dp))
-        .background(Color(0xFF424B59)).clickable(onClick = onClick)) {
+    val shape = RoundedCornerShape(LiveStyle.radiusLarge)
+    Box(
+        Modifier.fillMaxWidth().aspectRatio(0.76f)
+            .clip(shape)
+            .background(Color(0xFF282D3B))
+            .border(1.dp, Color.White.copy(alpha = 0.2f), shape)
+            .qumiPressClickable(onClick = onClick),
+    ) {
         Image(painterResource(LivePlaceholderCovers[Math.floorMod(room.stream.hashCode(), LivePlaceholderCovers.size)]),
             contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         room.coverPath?.let { LiveCoverImage(it) }
-        Box(Modifier.fillMaxWidth().fillMaxHeight(0.42f).align(Alignment.BottomCenter)
-            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f)))))
-        Row(Modifier.align(Alignment.TopStart).padding(10.dp).clip(RoundedCornerShape(5.dp))
-            .background(Coral).padding(horizontal = 7.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box(Modifier.fillMaxWidth().fillMaxHeight(0.46f).align(Alignment.BottomCenter)
+            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.80f)))))
+        Row(Modifier.align(Alignment.TopStart).padding(10.dp).clip(CircleShape)
+            .background(LiveStyle.live).padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             Box(Modifier.size(5.dp).clip(CircleShape).background(Color.White))
-            Text("直播中", style = MaterialTheme.typography.labelSmall, color = Color.White)
+            Text("直播中", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
         }
-        IconButton(onClick = onHost, modifier = Modifier.align(Alignment.TopEnd).padding(5.dp).size(42.dp)
-            .clip(CircleShape).background(Color.White)) {
-            Box(Modifier.fillMaxSize().padding(2.dp).clip(CircleShape), contentAlignment = Alignment.Center) {
-                Image(painterResource(LivePlaceholderCovers[Math.floorMod(room.stream.hashCode(), LivePlaceholderCovers.size)]),
-                    contentDescription = "查看${room.host}的介绍", contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize())
-                room.coverPath?.let { LiveCoverImage(it) }
-            }
+        Box(
+            Modifier.align(Alignment.TopEnd).padding(8.dp).size(38.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.92f))
+                .qumiPressClickable(onClickLabel = "查看${room.host}的介绍", onClick = onHost)
+                .padding(2.dp)
+                .clip(CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(painterResource(LivePlaceholderCovers[Math.floorMod(room.stream.hashCode(), LivePlaceholderCovers.size)]),
+                contentDescription = "查看${room.host}的介绍", contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize())
+            room.coverPath?.let { LiveCoverImage(it) }
         }
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(room.host, color = Color.White, fontSize = 12.sp,
+            Text(room.host, color = Color.White.copy(alpha = 0.86f), fontSize = 12.sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(room.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
         }
+    }
 }
 
 @Composable
 private fun SampleRoomTile(index: Int, onClick: () -> Unit) {
-    Box(Modifier.fillMaxWidth().aspectRatio(0.78f).clip(RoundedCornerShape(6.dp)).clickable(onClick = onClick)) {
+    val shape = RoundedCornerShape(LiveStyle.radiusLarge)
+    Box(
+        Modifier.fillMaxWidth().aspectRatio(0.76f)
+            .clip(shape)
+            .background(Color(0xFF282D3B))
+            .border(1.dp, Color.White.copy(alpha = 0.16f), shape)
+            .qumiPressClickable(onClick = onClick),
+    ) {
         Image(painterResource(DemoLivePosters[index]), contentDescription = null,
             contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-        Box(Modifier.fillMaxWidth().fillMaxHeight(0.42f).align(Alignment.BottomCenter)
+        Box(Modifier.fillMaxWidth().fillMaxHeight(0.46f).align(Alignment.BottomCenter)
             .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f)))))
-        Text("示例", Modifier.align(Alignment.TopStart).padding(10.dp).clip(RoundedCornerShape(5.dp))
-            .background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 8.dp, vertical = 4.dp),
-            color = Color.White, style = MaterialTheme.typography.labelSmall)
+        Text("演示", Modifier.align(Alignment.TopStart).padding(10.dp).clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.56f))
+            .border(1.dp, LiveStyle.glassBorder, CircleShape)
+            .padding(horizontal = 9.dp, vertical = 4.dp),
+            color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
         Text(SampleRoomTitles[index], Modifier.align(Alignment.BottomStart).padding(12.dp),
-            color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -3084,6 +3382,23 @@ private fun RoomSheet(
                 onAnnouncement = { showAnnouncement = true })
             if (isHost) Text("本场礼物 " + (activity.giftCoins?.toString() ?: "…") + " 金币", Modifier.padding(top = 6.dp),
                 color = Color(0xFFFFDEA2), fontSize = 12.sp)
+            // 仅在连接中、缓冲中或出现异常提醒时展示顶部轻量状态胶囊，常驻成功态不遮挡底部画面
+            val showTopStatus = status.isNotBlank() && status !in setOf("正在直播", "已加入直播间", "已离开")
+            if (showTopStatus) {
+                val isWarning = listOf("失败", "中断", "断开", "暂无", "超时", "无法").any { it in status }
+                Row(
+                    Modifier.padding(top = 6.dp)
+                        .clip(CircleShape)
+                        .background(if (isWarning) Color(0xFF3E1820).copy(alpha = 0.78f) else Color.Black.copy(alpha = 0.42f))
+                        .border(1.dp, if (isWarning) Color(0xFFFF8F9B).copy(alpha = 0.45f) else LiveStyle.glassBorder, CircleShape)
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(if (isWarning) Color(0xFFFF7A88) else Color(0xFF9DF0C9)))
+                    Text(status, color = if (isWarning) Color(0xFFFFD6DA) else Color.White.copy(alpha = 0.92f), fontSize = 11.sp)
+                }
+            }
             if (watchGate?.phase == WatchPhase.PREVIEW) {
                 Text(
                     "免费试看还剩 ${watchGate.shownRemaining} 秒",
@@ -3122,25 +3437,44 @@ private fun RoomSheet(
         if (!watchBlocked) Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f))))
-                .windowInsetsPadding(WindowInsets.safeDrawing).padding(20.dp),
+                .windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             feedback?.let { Text(it, color = Color.White, style = MaterialTheme.typography.bodyMedium) }
             effectFailure?.let { Text(it, color = Color(0xFFFFB4AB), style = MaterialTheme.typography.bodyMedium) }
             LiveRoomComments(activity, room.welcomeText, room.announcementText, room.stream)
-            Text(status, color = Color(0xFFDDDEE2), style = MaterialTheme.typography.bodySmall)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f).clip(CircleShape).background(Color.White.copy(alpha = .15f))
-                    .clickable(onClick = onRoomChat).padding(horizontal = 14.dp, vertical = 12.dp)) {
+                Box(
+                    Modifier.weight(1f).clip(CircleShape)
+                        .background(Color.Black.copy(alpha = .36f))
+                        .border(1.dp, LiveStyle.glassBorder, CircleShape)
+                        .qumiPressClickable(onClick = onRoomChat)
+                        .padding(horizontal = 15.dp, vertical = 11.dp),
+                ) {
                     Text("说点什么…", color = Color.White.copy(alpha = .85f), fontSize = 13.sp)
                 }
-                TextButton(onClick = onCohost, enabled = matchId == null, contentPadding = PaddingValues(horizontal = 6.dp)) {
-                    Text(if (isHost) "连麦管理" else "连麦", color = Color(0xFFE5D4FF), fontSize = 13.sp)
-                }
-                Button(onClick = { panel = if (isHost) "pk" else "gifts" }, enabled = !giftLoading && !matchLoading,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7951ED)), contentPadding = PaddingValues(horizontal = 14.dp)) {
-                    Text(if (isHost && matchId != null) "PK 管理" else if (isHost && invitations.isNotEmpty()) "PK 邀请（${invitations.size}）" else if (isHost) "邀请 PK" else "送礼物")
-                }
+                Text(
+                    if (isHost) "连麦管理" else "连麦",
+                    Modifier.clip(CircleShape)
+                        .background(Color.Black.copy(alpha = .34f))
+                        .border(1.dp, LiveStyle.glassBorder, CircleShape)
+                        .qumiPressClickable(enabled = matchId == null, onClick = onCohost)
+                        .padding(horizontal = 13.dp, vertical = 10.dp),
+                    color = if (matchId == null) Color(0xFFEAE0FF) else Color.White.copy(alpha = 0.45f),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                val ctaEnabled = !giftLoading && !matchLoading
+                Text(
+                    if (isHost && matchId != null) "PK 管理" else if (isHost && invitations.isNotEmpty()) "PK 邀请（${invitations.size}）" else if (isHost) "邀请 PK" else "送礼物",
+                    Modifier.clip(CircleShape)
+                        .background(if (ctaEnabled) LiveStyle.accentGradientBrush else Brush.horizontalGradient(listOf(Color(0xFF4F4668), Color(0xFF4F4668))))
+                        .qumiPressClickable(enabled = ctaEnabled) { panel = if (isHost) "pk" else "gifts" }
+                        .padding(horizontal = 15.dp, vertical = 10.dp),
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
         }
         celebrationGift?.let { event ->
@@ -3157,61 +3491,185 @@ private fun RoomSheet(
     if (showLiveRank) LiveRoomRankDialog(session.token, room.stream, onDismiss = { showLiveRank = false })
     if (showLiveViewers) LiveRoomViewersDialog(session.token, room.stream, session.id, onDismiss = { showLiveViewers = false })
     QumiActionNotice(followNotice) { followNotice = null }
-    if (confirmEndMatch) AlertDialog(
-        onDismissRequest = { confirmEndMatch = false },
-        title = { Text("结束本场 PK？") },
-        text = { Text("双方将返回各自直播间，已收到的礼物和比分会保留。") },
-        confirmButton = { TextButton(onClick = { confirmEndMatch = false; onEndMatch() }, enabled = !matchLoading) { Text("结束 PK") } },
-        dismissButton = { TextButton(onClick = { confirmEndMatch = false }) { Text("继续 PK") } },
+    if (confirmEndMatch) QumiDialog(
+        title = "结束本场 PK？",
+        message = "双方将返回各自直播间，已收到的礼物和比分会保留。",
+        confirmLabel = "结束 PK",
+        confirmEnabled = !matchLoading,
+        destructive = true,
+        dismissLabel = "继续 PK",
+        onDismiss = { confirmEndMatch = false },
+        onConfirm = { confirmEndMatch = false; onEndMatch() },
     )
-    if (confirmClose) AlertDialog(
-        onDismissRequest = { confirmClose = false },
-        title = { Text("结束本场直播？") },
-        text = { Text("结束后，观众将无法继续观看。") },
-        confirmButton = { TextButton(onClick = { confirmClose = false; onClose() }) { Text("结束直播") } },
-        dismissButton = { TextButton(onClick = { confirmClose = false }) { Text("继续直播") } },
+    if (confirmClose) QumiDialog(
+        title = "结束本场直播？",
+        message = "结束后，观众将无法继续观看。",
+        confirmLabel = "结束直播",
+        destructive = true,
+        dismissLabel = "继续直播",
+        onDismiss = { confirmClose = false },
+        onConfirm = { confirmClose = false; onClose() },
     )
-    if (panel != null) ModalBottomSheet(onDismissRequest = { if (!giftLoading) panel = null },
-        containerColor = if (panel == "gifts") Color(0xFF171820) else LiveStyle.sheetSurface) {
-        if (panel == "gifts") {
+    if (panel == "gifts") {
+        QumiLiveSheet(
+            onDismiss = { if (!giftLoading) panel = null },
+            dismissEnabled = !giftLoading,
+            useResponsiveContainer = false,
+            contentPadding = PaddingValues(0.dp),
+        ) {
             pendingGift?.let { PendingGiftNotice(it, giftLoading, onRetryGift) }
-            QumiGiftPicker(gifts, selectedGiftId, wallet?.balance, giftLoading || pendingGift != null,
-                demo = false, onSelect = { selectedGiftId = it },
+            QumiGiftPicker(
+                gifts,
+                selectedGiftId,
+                wallet?.balance,
+                giftLoading || pendingGift != null,
+                demo = false,
+                onSelect = { selectedGiftId = it },
                 onSend = { selectedGift?.let { panel = null; onGift(it) } },
-                onDismiss = { panel = null })
-        } else Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = 20.dp).padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("邀请主播 PK", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text(if (matchId == null) "选择时长和正在直播的主播" else "当前已有 PK，请先完成本场比赛。")
-                if (matchId == null) Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    listOf(2, 3, 5, 10).forEach { minutes ->
-                        FilterChip(selected = selectedMatchMinutes == minutes,
-                            onClick = { selectedMatchMinutes = minutes },
-                            label = { Text("${minutes}分钟") })
-                    }
+                onDismiss = { panel = null },
+            )
+        }
+    } else if (panel == "pk") {
+        LivePkSheetPanel(
+            matchId = matchId,
+            matchLoading = matchLoading,
+            selectedMatchMinutes = selectedMatchMinutes,
+            invitations = invitations,
+            opponents = opponents,
+            onSelectMinutes = { selectedMatchMinutes = it },
+            onEndMatchRequest = { panel = null; confirmEndMatch = true },
+            onRespondInvitation = { invitation, accept ->
+                onRespondInvitation(invitation, accept)
+                if (accept) panel = null
+            },
+            onInviteMatch = { opponent ->
+                onInviteMatch(opponent, selectedMatchMinutes)
+                panel = null
+            },
+            onDismiss = { panel = null },
+        )
+    }
+}
+
+/** 直播间 PK 邀请与对战管理抽屉，替代原生白底弹窗和 FilterChip。 */
+@Composable
+private fun LivePkSheetPanel(
+    matchId: Long?,
+    matchLoading: Boolean,
+    selectedMatchMinutes: Int,
+    invitations: List<MatchInvitation>,
+    opponents: List<LiveRoom>,
+    onSelectMinutes: (Int) -> Unit,
+    onEndMatchRequest: () -> Unit,
+    onRespondInvitation: (MatchInvitation, Boolean) -> Unit,
+    onInviteMatch: (LiveRoom) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    QumiLiveSheet(
+        onDismiss = onDismiss,
+        headerTitle = if (matchId != null) "PK 管理" else "邀请主播 PK",
+        headerSubtitle = if (matchId == null) "选择对战时长并向在线主播发起 PK 挑战" else "当前已有 PK 进行中，请先结束本场对战",
+        headerBadge = when {
+            matchId != null -> "对战中"
+            invitations.isNotEmpty() -> "${invitations.size} 条邀请"
+            else -> null
+        },
+    ) {
+        if (matchId == null) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("PK 时长", color = QumiLivePalette.muted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                Spacer(Modifier.width(4.dp))
+                listOf(2, 3, 5, 10).forEach { minutes ->
+                    QumiLiveChoicePill(
+                        label = "${minutes}分钟",
+                        selected = selectedMatchMinutes == minutes,
+                        onClick = { onSelectMinutes(minutes) },
+                    )
                 }
-                if (matchId != null) Button(onClick = { panel = null; confirmEndMatch = true }, enabled = !matchLoading, modifier = Modifier.fillMaxWidth()) { Text("结束 PK，继续直播") }
-                LazyColumn(Modifier.weight(1f, fill = false)) {
-                    items(invitations, key = { "invite-${it.invitationId}" }) { invitation ->
-                        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                            Text("${opponents.firstOrNull { it.creatorId == invitation.creatorId }?.host ?: "一位主播"} 邀请你 PK · ${invitation.durationMinutes}分钟", fontWeight = FontWeight.SemiBold)
-                            Row {
-                                TextButton(onClick = { onRespondInvitation(invitation, false) }, enabled = !matchLoading) { Text("婉拒") }
-                                TextButton(onClick = { onRespondInvitation(invitation, true); panel = null }, enabled = !matchLoading && matchId == null) { Text("接受 PK") }
+            }
+        } else {
+            QumiLiveActionPill(
+                label = if (matchLoading) "处理中…" else "结束 PK，继续直播",
+                enabled = !matchLoading,
+                primary = true,
+                destructive = true,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onEndMatchRequest,
+            )
+        }
+        if (invitations.isEmpty() && opponents.isEmpty()) {
+            QumiLiveEmptyCard(
+                icon = Icons.Rounded.LiveTv,
+                title = "暂无可邀请的主播",
+                hint = "当前没有其他在线开播的主播，请稍后再试",
+            )
+        } else {
+            LazyColumn(
+                Modifier.fillMaxWidth().heightIn(max = 340.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                items(invitations, key = { "invite-${it.invitationId}" }) { invitation ->
+                    val hostName = opponents.firstOrNull { it.creatorId == invitation.creatorId }?.host ?: "一位主播"
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(15.dp))
+                            .background(QumiLivePalette.cardBgElevated)
+                            .border(0.8.dp, QumiLivePalette.accent.copy(alpha = 0.35f), RoundedCornerShape(15.dp))
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            QumiUserAvatar(null, hostName, Modifier.size(38.dp))
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("$hostName 邀请你 PK", color = QumiLivePalette.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                Text("对战时长 ${invitation.durationMinutes} 分钟", color = QumiLivePalette.gold, fontSize = 12.sp)
                             }
                         }
-                    }
-                    if (opponents.isEmpty()) item { Text("暂无可邀请的主播，请稍后再来。", modifier = Modifier.padding(vertical = 20.dp)) }
-                    items(opponents, key = { it.stream }) { opponent ->
-                        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(opponent.host, fontWeight = FontWeight.SemiBold)
-                                Text(opponent.title, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            TextButton(onClick = { onInviteMatch(opponent, selectedMatchMinutes); panel = null }, enabled = matchId == null && !matchLoading) { Text("邀请") }
+                        Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            QumiLiveActionPill(
+                                label = "婉拒",
+                                enabled = !matchLoading,
+                                primary = false,
+                                destructive = true,
+                                onClick = { onRespondInvitation(invitation, false) },
+                            )
+                            QumiLiveActionPill(
+                                label = "接受 PK",
+                                enabled = !matchLoading && matchId == null,
+                                primary = true,
+                                onClick = { onRespondInvitation(invitation, true) },
+                            )
                         }
                     }
                 }
+                items(opponents, key = { it.stream }) { opponent ->
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(15.dp))
+                            .background(QumiLivePalette.cardBg)
+                            .border(0.7.dp, QumiLivePalette.cardBorder, RoundedCornerShape(15.dp))
+                            .padding(horizontal = 13.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(11.dp),
+                    ) {
+                        QumiUserAvatar(null, opponent.host, Modifier.size(40.dp))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(opponent.host, color = QumiLivePalette.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(opponent.title, color = QumiLivePalette.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        QumiLiveActionPill(
+                            label = "邀请",
+                            enabled = matchId == null && !matchLoading,
+                            primary = true,
+                            onClick = { onInviteMatch(opponent) },
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -3334,14 +3792,19 @@ private fun MessagesScreen(
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         uri?.let(onSendImage)
     }
-    creatorNotice?.let { notice -> AlertDialog(
-        onDismissRequest = { creatorNotice = null }, title = { Text("视频发送") }, text = { Text(notice) },
-        confirmButton = { TextButton(onClick = {
-            creatorNotice = null
-            if (creatorNeedsVerification) onCreatorVerification()
-        }) { Text(if (creatorNeedsVerification) "去认证为主播" else "知道了") } },
-        dismissButton = if (creatorNeedsVerification) ({ TextButton(onClick = { creatorNotice = null }) { Text("稍后") } }) else null,
-    ) }
+    creatorNotice?.let { notice ->
+        QumiDialog(
+            title = "视频发送",
+            message = notice,
+            confirmLabel = if (creatorNeedsVerification) "去认证为主播" else "知道了",
+            dismissLabel = if (creatorNeedsVerification) "稍后" else null,
+            onDismiss = { creatorNotice = null },
+            onConfirm = {
+                creatorNotice = null
+                if (creatorNeedsVerification) onCreatorVerification()
+            },
+        )
+    }
     LaunchedEffect(composeOpen) { onChatVisibility(composeOpen) }
     LaunchedEffect(recipientId) { giftSheet = false; videoSheet = false; mediaTray = null }
     LaunchedEffect(chatOpenSignal) {
@@ -3538,19 +4001,19 @@ private fun MessagesScreen(
                 val canMessage = ready && !busy && recipientId.isNotBlank()
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onVoiceCall, enabled = canMessage) {
-                        Icon(Icons.Rounded.PhoneInTalk, contentDescription = "语音通话", tint = Color(0xFF6548E9), modifier = Modifier.size(30.dp))
+                        Icon(Icons.Rounded.PhoneInTalk, contentDescription = "语音通话", tint = Color(0xFF6548E9), modifier = Modifier.size(22.dp))
                     }
                     IconButton(onClick = onVideoCall, enabled = canMessage) {
-                        Icon(Icons.Rounded.Videocam, contentDescription = "视频通话", tint = Color(0xFF3C6DE8), modifier = Modifier.size(31.dp))
+                        Icon(Icons.Rounded.Videocam, contentDescription = "视频通话", tint = Color(0xFF3C6DE8), modifier = Modifier.size(22.dp))
                     }
                     IconButton(onClick = { giftSheet = true; mediaTray = null }, enabled = canMessage && pendingGift == null) {
-                        Image(painterResource(R.drawable.qumi_chat_gift), contentDescription = "赠送礼物", modifier = Modifier.size(38.dp))
+                        Image(painterResource(R.drawable.qumi_chat_gift), contentDescription = "赠送礼物", modifier = Modifier.size(26.dp))
                     }
                     IconButton(onClick = { mediaTray = if (mediaTray == "emoji") null else "emoji" }) {
-                        Icon(Icons.Rounded.Mood, contentDescription = "表情", tint = Color(0xFF6F628D), modifier = Modifier.size(29.dp))
+                        Icon(Icons.Rounded.Mood, contentDescription = "表情", tint = Color(0xFF6F628D), modifier = Modifier.size(22.dp))
                     }
                     IconButton(onClick = { mediaTray = if (mediaTray == "media") null else "media" }) {
-                        Icon(Icons.Rounded.AddCircleOutline, contentDescription = "更多", tint = Color(0xFF6F628D), modifier = Modifier.size(30.dp))
+                        Icon(Icons.Rounded.AddCircleOutline, contentDescription = "更多", tint = Color(0xFF6F628D), modifier = Modifier.size(22.dp))
                     }
                 }
                 when (mediaTray) {
@@ -3733,55 +4196,120 @@ private fun OperationsScreen(
     loading: Boolean, error: String?, onRefresh: () -> Unit, onPage: (Int) -> Unit,
     onModeration: () -> Unit,
 ) {
-    LazyColumn(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("运营概览", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                TextButton(onClick = onRefresh, enabled = !loading) { Text("刷新") }
-            }
-            Text("账号与充值订单", style = MaterialTheme.typography.bodySmall, color = Fog)
-            OutlinedButton(onClick = onModeration) { Text("直播管理与处置记录") }
-            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
-            error?.let { Text(it, color = Coral) }
-        }
-        summary?.let { data ->
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    listOf("账号总数" to data.users, "已禁用账号" to data.disabledUsers,
-                        "登记中的直播间" to data.listedRooms, "待支付确认订单" to data.pendingOrders,
-                        "已到账充值订单" to data.creditedOrders).forEach { (label, value) ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(label, color = Fog)
-                            Text(value.toString(), fontWeight = FontWeight.SemiBold)
+    val metrics = rememberQumiLayoutMetrics()
+    QumiPullToRefreshBox(
+        isRefreshing = loading && (summary != null || users != null),
+        onRefresh = onRefresh,
+        modifier = Modifier.fillMaxSize().background(LiveStyle.canvas),
+    ) {
+        QumiResponsiveContainer(metrics.feedMaxWidth, modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = metrics.horizontalMargin, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .qumiCard(LiveStyle.radiusLarge)
+                            .background(LiveStyle.headerAuroraBrush, shape = RoundedCornerShape(LiveStyle.radiusLarge))
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("运营概览", color = LiveStyle.ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                            Text("账号运行状态与充值订单统计", color = LiveStyle.muted, fontSize = 12.sp)
+                        }
+                        OutlinedButton(
+                            onClick = onModeration,
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        ) { Text("直播管理与处置记录", fontSize = 12.sp) }
+                    }
+                }
+                if (loading && summary == null && users == null) {
+                    item { QumiListSkeleton(count = 4) }
+                }
+                error?.let { err ->
+                    item {
+                        QumiStatusCard(
+                            icon = Icons.Rounded.Info,
+                            title = "运营数据加载异常",
+                            subtitle = err,
+                            actionLabel = "重试",
+                            onAction = onRefresh,
+                        )
+                    }
+                }
+                summary?.let { data ->
+                    item {
+                        Column(
+                            Modifier.fillMaxWidth().qumiCard(LiveStyle.radiusLarge).padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            listOf("账号总数" to data.users, "已禁用账号" to data.disabledUsers,
+                                "登记中的直播间" to data.listedRooms, "待支付确认订单" to data.pendingOrders,
+                                "已到账充值订单" to data.creditedOrders).forEach { (label, value) ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(label, color = LiveStyle.muted, fontSize = 14.sp)
+                                    Text(value.toString(), color = LiveStyle.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                            val updated = runCatching { java.time.Instant.parse(data.observedAt).atZone(java.time.ZoneId.systemDefault())
+                                .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss")) }.getOrNull()
+                            updated?.let {
+                                HorizontalDivider(thickness = 1.dp, color = LiveStyle.line)
+                                Text("统计时间 $it", color = LiveStyle.subtle, fontSize = 12.sp)
+                            }
                         }
                     }
-                    val updated = runCatching { java.time.Instant.parse(data.observedAt).atZone(java.time.ZoneId.systemDefault())
-                        .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss")) }.getOrNull()
-                    updated?.let { Text("统计时间 $it", style = MaterialTheme.typography.bodySmall, color = Fog) }
                 }
-            }
-        }
-        item {
-            HorizontalDivider(color = NightLine)
-            Text(users?.let { "账号列表 · 共 ${it.total} 个" } ?: "账号列表", modifier = Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        }
-        users?.let { data ->
-            items(data.users, key = { it.id }) { user ->
-                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(user.username, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("账号 ${user.id}", style = MaterialTheme.typography.bodySmall, color = Fog)
+                item {
+                    Text(
+                        users?.let { "账号列表 · 共 ${it.total} 个" } ?: "账号列表",
+                        color = LiveStyle.ink,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+                users?.let { data ->
+                    items(data.users, key = { it.id }) { user ->
+                        Row(
+                            Modifier.fillMaxWidth().qumiCard(LiveStyle.radiusCard).padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(user.username, color = LiveStyle.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("账号 ${user.id}", color = LiveStyle.muted, fontSize = 12.sp)
+                            }
+                            Text(
+                                when (user.status) { 1 -> "正常"; 2 -> "已禁用"; else -> "状态 ${user.status}" },
+                                Modifier.clip(CircleShape)
+                                    .background(if (user.status == 1) LiveStyle.tealSoft else LiveStyle.liveSoft)
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                color = if (user.status == 1) LiveStyle.teal else LiveStyle.live,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
                     }
-                    Text(when (user.status) { 1 -> "正常"; 2 -> "已禁用"; else -> "状态 ${user.status}" }, style = MaterialTheme.typography.bodySmall)
+                    if (data.users.isEmpty()) item {
+                        QumiStatusCard(
+                            icon = Icons.Rounded.Info,
+                            title = "暂无账号数据",
+                            subtitle = "这一页没有可展示的账号",
+                        )
+                    }
                 }
-            }
-            if (data.users.isEmpty()) item { Text("这一页没有账号", color = Fog) }
-        }
-        item {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { onPage(page - 1) }, enabled = !loading && page > 1) { Text("上一页") }
-                Text("第 $page 页", style = MaterialTheme.typography.bodySmall)
-                TextButton(onClick = { onPage(page + 1) }, enabled = !loading && users != null && users.page.toLong() * users.pageSize < users.total) { Text("下一页") }
+                item {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { onPage(page - 1) }, enabled = !loading && page > 1) { Text("上一页") }
+                        Text("第 $page 页", color = LiveStyle.muted, fontSize = 13.sp)
+                        TextButton(onClick = { onPage(page + 1) }, enabled = !loading && users != null && users.page.toLong() * users.pageSize < users.total) { Text("下一页") }
+                    }
+                }
             }
         }
     }
@@ -3808,6 +4336,8 @@ private fun Avatar(name: String, index: Int, size: Int = 42) {
 
 private fun readSession(context: android.content.Context): UserSession? {
     val prefs = context.getSharedPreferences("live_session", android.content.Context.MODE_PRIVATE)
+    // 若本地缓存的会话属于旧服务器地址，则视为未登录，避免携带旧服 JWT 请求新服
+    if (prefs.getString("api_url", null) != BuildConfig.BILLD_API_URL) return null
     val id = prefs.getLong("id", 0)
     val token = prefs.getString("token", null).orEmpty()
     return if (id > 0 && token.isNotBlank()) UserSession(id, prefs.getString("username", "用户$id").orEmpty(), token,
@@ -3817,13 +4347,14 @@ private fun readSession(context: android.content.Context): UserSession? {
 private fun saveSession(context: android.content.Context, session: UserSession?) {
     context.getSharedPreferences("live_session", android.content.Context.MODE_PRIVATE).edit().apply {
         if (session == null) {
-            remove("id"); remove("public_id"); remove("username"); remove("token"); remove("avatar")
+            remove("id"); remove("public_id"); remove("username"); remove("token"); remove("avatar"); remove("api_url")
         } else {
             putLong("id", session.id)
             putLong("public_id", session.publicId)
             putString("avatar", session.avatar)
             putString("username", session.username)
             putString("token", session.token)
+            putString("api_url", BuildConfig.BILLD_API_URL)
         }
     }.apply()
 }

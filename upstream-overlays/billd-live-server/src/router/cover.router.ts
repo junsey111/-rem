@@ -25,7 +25,7 @@ router.put('/live/cover', async (ctx) => {
     throw new CustomError('请重新登录', 401, 401);
   if (rate.consume(`cover:${auth.userInfo.id}`, 5))
     throw new CustomError('上传频繁，请稍后重试', 429, 429);
-  if (ctx.get('content-type') !== 'application/octet-stream')
+  if (!(ctx.get('content-type') || '').toLowerCase().startsWith('application/octet-stream'))
     throw new CustomError('请以二进制方式上传图片', 415, 415);
   const chunks: Buffer[] = [];
   let size = 0;
@@ -36,6 +36,8 @@ router.put('/live/cover', async (ctx) => {
       throw new CustomError('图片不能超过 3MB', 413, 413);
     chunks.push(buffer);
   }
+  if (!size)
+    throw new CustomError('请选择有效图片', 400, 400);
   let image: Buffer;
   try {
     const input = Buffer.concat(chunks);
@@ -84,7 +86,7 @@ router.put('/user/profile-cover', async ctx => {
     throw new CustomError('请重新登录', 401, 401);
   if (rate.consume(`profile-cover:${auth.userInfo.id}`, 5))
     throw new CustomError('上传频繁，请稍后重试', 429, 429);
-  if (ctx.get('content-type') !== 'application/octet-stream')
+  if (!(ctx.get('content-type') || '').toLowerCase().startsWith('application/octet-stream'))
     throw new CustomError('请上传图片文件', 415, 415);
   const chunks: Buffer[] = [];
   let size = 0;
@@ -95,6 +97,8 @@ router.put('/user/profile-cover', async ctx => {
       throw new CustomError('图片不能超过 3MB', 413, 413);
     chunks.push(buffer);
   }
+  if (!size)
+    throw new CustomError('请选择有效图片', 400, 400);
   let image: Buffer;
   try {
     const input = Buffer.concat(chunks);

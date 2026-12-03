@@ -16,8 +16,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -206,62 +208,102 @@ internal fun QumiVideoFeed(token: String, currentUserId: Long, liveCreatorIds: S
         }
     }
 
-    if (showGrid) LazyVerticalGrid(
-        columns = GridCells.Fixed(2),
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 28.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+    val metrics = rememberQumiLayoutMetrics()
+    if (showGrid) QumiPullToRefreshBox(
+        isRefreshing = loading,
+        onRefresh = { refresh() },
+        modifier = Modifier.fillMaxSize().background(LiveStyle.canvas),
     ) {
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("精选视频", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold, color = LiveStyle.ink)
-                IconButton(onClick = { refresh() }, enabled = !loading) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "刷新视频", tint = videoPurple)
+        QumiResponsiveContainer(metrics.feedMaxWidth, modifier = Modifier.fillMaxSize()) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(metrics.gridColumns),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = metrics.horizontalMargin, end = metrics.horizontalMargin, top = 14.dp, bottom = 28.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "精选视频",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = LiveStyle.ink,
+                            )
+                            Text("下拉刷新发现更多精彩瞬间", color = LiveStyle.muted, fontSize = 12.sp)
+                        }
+                        IconButton(onClick = { refresh() }, enabled = !loading) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "刷新视频", tint = videoPurple)
+                        }
+                    }
+                }
+                if (loading && posts.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                    QumiCardGridSkeleton(columns = metrics.gridColumns, rows = 2)
+                }
+                if (!loading && posts.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                    QumiStatusCard(
+                        icon = Icons.Rounded.PlayArrow,
+                        title = error ?: "暂无可播放视频",
+                        subtitle = "主播发布视频后会显示在这里",
+                        actionLabel = "去动态页看看",
+                        onAction = onGoMoments,
+                        modifier = Modifier.padding(top = 24.dp),
+                    )
+                }
+                items(posts, key = { it.id }) { post ->
+                    val cardShape = RoundedCornerShape(LiveStyle.radiusCard)
+                    Box(
+                        Modifier.fillMaxWidth().aspectRatio(.76f)
+                            .clip(cardShape)
+                            .border(1.dp, LiveStyle.cardBorder, cardShape)
+                            .qumiPressClickable { openId = post.id },
+                    ) {
+                        VideoPoster(post.mediaPath!!, token, posts.indexOf(post), Modifier.fillMaxSize())
+                        Box(
+                            Modifier.fillMaxWidth().height(94.dp).align(Alignment.BottomCenter)
+                                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .82f)))),
+                        )
+                        Box(
+                            Modifier.align(Alignment.TopEnd).padding(10.dp).size(26.dp)
+                                .clip(CircleShape).background(Color.Black.copy(alpha = .46f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Rounded.PlayArrow,
+                                contentDescription = "播放视频",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        Column(Modifier.align(Alignment.BottomStart).padding(12.dp)) {
+                            Text(post.username, color = Color.White.copy(alpha = .88f), fontSize = 12.sp)
+                            Text(
+                                post.content.ifBlank { "视频动态" },
+                                color = Color.White,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                if (loading && posts.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth(), color = videoPurple)
+                }
+                if (error != null && posts.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                    TextButton(
+                        onClick = { if (nextCursor.isBlank()) refresh() else loadMore() },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("${error} · 重试")
+                    }
+                }
+                if (nextCursor.isNotBlank() && !loading) item(span = { GridItemSpan(maxLineSpan) }) {
+                    TextButton(onClick = { loadMore() }, modifier = Modifier.fillMaxWidth()) { Text("加载更多") }
                 }
             }
-        }
-        if (loading && posts.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-            CircularProgressIndicator(Modifier.padding(28.dp), color = videoPurple)
-        }
-        if (!loading && posts.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-            Column(Modifier.fillMaxWidth().padding(top = 80.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                Text(error ?: "暂无可播放视频", color = LiveStyle.ink, fontSize = 16.sp)
-                Text("主播发布视频后会显示在这里", color = LiveStyle.muted, fontSize = 13.sp)
-                TextButton(onClick = onGoMoments) { Text("去动态页看看", color = videoPurple) }
-            }
-        }
-        items(posts, key = { it.id }) { post ->
-            Box(Modifier.fillMaxWidth().aspectRatio(.78f).clip(RoundedCornerShape(6.dp))
-                .clickable { openId = post.id }) {
-                VideoPoster(post.mediaPath!!, token, posts.indexOf(post), Modifier.fillMaxSize())
-                Box(Modifier.fillMaxWidth().height(90.dp).align(Alignment.BottomCenter)
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .8f)))))
-                Box(Modifier.align(Alignment.TopEnd).padding(8.dp).size(22.dp)
-                    .clip(CircleShape).background(Color.Black.copy(alpha = .42f)),
-                    contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = "播放视频", tint = Color.White,
-                        modifier = Modifier.size(17.dp))
-                }
-                Column(Modifier.align(Alignment.BottomStart).padding(11.dp)) {
-                    Text(post.username, color = Color.White, fontSize = 12.sp)
-                    Text(post.content.ifBlank { "视频动态" }, color = Color.White, fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        }
-        if (loading && posts.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-            LinearProgressIndicator(Modifier.fillMaxWidth(), color = videoPurple)
-        }
-        if (error != null && posts.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-            TextButton(onClick = { if (nextCursor.isBlank()) refresh() else loadMore() }, modifier = Modifier.fillMaxWidth()) {
-                Text("${error} · 重试")
-            }
-        }
-        if (nextCursor.isNotBlank() && !loading) item(span = { GridItemSpan(maxLineSpan) }) {
-            TextButton(onClick = { loadMore() }, modifier = Modifier.fillMaxWidth()) { Text("加载更多") }
         }
     }
 
@@ -296,7 +338,7 @@ internal fun QumiVideoFeed(token: String, currentUserId: Long, liveCreatorIds: S
                             if (!commentsVisible) {
                                 Box(Modifier.fillMaxWidth().height(200.dp).align(Alignment.BottomCenter)
                                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .82f)))))
-                                Column(Modifier.align(Alignment.BottomStart).fillMaxWidth(.75f).padding(start = 18.dp, bottom = 42.dp)) {
+                                Column(Modifier.align(Alignment.BottomStart).navigationBarsPadding().fillMaxWidth(.75f).padding(start = 18.dp, bottom = 28.dp)) {
                                     Text("@${post.username}", Modifier.clickable {
                                         commentsFor = null
                                         openId = null
@@ -306,7 +348,7 @@ internal fun QumiVideoFeed(token: String, currentUserId: Long, liveCreatorIds: S
                                     if (post.content.isNotBlank()) Text(post.content, Modifier.padding(top = 8.dp),
                                         color = Color.White, fontSize = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                                 }
-                                Column(Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 132.dp),
+                                Column(Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 12.dp, bottom = 96.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     val authorLive = post.userId in liveCreatorIds
                                     Box(Modifier.size(64.dp).then(if (authorLive) Modifier.clickable {
@@ -350,10 +392,10 @@ internal fun QumiVideoFeed(token: String, currentUserId: Long, liveCreatorIds: S
                     }
                     if (!commentsVisible) {
                         IconButton(onClick = { commentsFor = null; openId = null },
-                            modifier = Modifier.align(Alignment.TopStart).padding(top = 8.dp, start = 10.dp)) {
+                            modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(top = 8.dp, start = 10.dp)) {
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回视频列表", tint = Color.White)
                         }
-                        Row(Modifier.align(Alignment.TopCenter).padding(top = 14.dp),
+                        Row(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 14.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("视频", Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                                 color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
@@ -363,9 +405,9 @@ internal fun QumiVideoFeed(token: String, currentUserId: Long, liveCreatorIds: S
                                 color = Color.White.copy(alpha = .72f), fontSize = 15.sp)
                         }
                         if (showSwipeHint && posts.size > 1) Text("上滑看下一个视频",
-                            Modifier.align(Alignment.TopCenter).padding(top = 62.dp),
+                            Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 62.dp),
                             color = Color.White.copy(alpha = .7f), fontSize = 12.sp)
-                        error?.let { Text(it, Modifier.align(Alignment.TopCenter).padding(top = 80.dp),
+                        error?.let { Text(it, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 80.dp),
                             color = Color(0xFFFFB9C8), fontSize = 12.sp) }
                     }
                     commentsFor?.let { post -> QumiMomentCommentsSheet(token, post,

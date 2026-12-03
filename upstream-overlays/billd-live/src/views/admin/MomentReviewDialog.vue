@@ -27,6 +27,7 @@
 import { ref, onMounted, onBeforeUnmount } from 'vue';
 import axios from 'axios';
 import MomentMediaPreview from './MomentMediaPreview.vue';
+import { createRequestId } from '../../utils/request-id';
 const props = defineProps<{ row: any }>();
 const emit = defineEmits<{ (e: 'close'): void; (e: 'reviewed', value: any): void }>();
 const dialog = ref<HTMLDialogElement>(), reason = ref(''), saving = ref(false), error = ref('');
@@ -45,7 +46,7 @@ async function loadHistory() {
 async function submit(decision: string) {
   if (saving.value) return;
   if (!pending.value && decision === 'REJECTED' && !reason.value.trim()) { error.value = '请填写驳回原因'; return; }
-  pending.value ||= { request_id: crypto.randomUUID(), expected_version: props.row.review_version || 0, decision, reason: reason.value.trim() };
+  pending.value ||= { request_id: createRequestId(), expected_version: props.row.review_version || 0, decision, reason: reason.value.trim() };
   saving.value = true; error.value = '';
   try {
     const response = await axios.post(`/backend/operations/moments/${props.row.id}/review`, pending.value, { headers: headers(), timeout: 15000 });
@@ -61,12 +62,12 @@ onBeforeUnmount(() => dialog.value?.close());
 </script>
 
 <style scoped>
-.moment-review-dialog { box-sizing: border-box; width: 640px; max-width: calc(100vw - 24px); max-height: calc(100dvh - 36px); padding: 0; border: 1px solid #e7def5; border-radius: 20px; color: #2d263a; background: #fff; box-shadow: 0 24px 90px #25133840; }
-.moment-review-dialog::backdrop { background: #21152c80; backdrop-filter: blur(3px); }
-header { display: flex; align-items: center; justify-content: space-between; padding: 20px 24px; background: linear-gradient(110deg, #eee5ff, #eaf1ff); } header small { color: #8066a0; } h2 { margin: 5px 0 0; font-size: 21px; }.close { border: 0; background: #ffffffa8; border-radius: 50%; color: #7653a8; font-size: 25px; width: 34px; height: 34px; cursor: pointer; }
-.detail-body { padding: 22px 24px; }.author { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }.author span { font-size: 12px; color: #857b90; }.author b { margin-left: auto; font-size: 12px; border-radius: 20px; padding: 5px 10px; }.pending { color: #9b6c10; background: #fff5db; }.approved { color: #347c5e; background: #eaf7f0; }.rejected { color: #b34559; background: #fff0f3; }
-.full-content { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.8; font-size: 15px; margin: 20px 0; }.review-note { padding: 12px; background: #f6f2fb; border-radius: 9px; color: #7a658f; font-size: 13px; }
-.decision-form { border-top: 1px solid #eee8f5; margin-top: 22px; padding-top: 18px; }label { display: block; font-size: 14px; font-weight: 600; }label span { font-weight: 400; font-size: 12px; color: #a294ae; margin-left: 8px; }textarea { box-sizing: border-box; width: 100%; margin-top: 10px; border: 1px solid #e2d9ed; border-radius: 10px; padding: 12px; resize: vertical; font: inherit; font-size: 13px; }textarea:focus { outline: 2px solid #ddcdfb; border-color: #8a61d8; }.actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; }button { cursor: pointer; }button:disabled { opacity: .5; cursor: not-allowed; }.actions button { padding: 10px 20px; border-radius: 9px; font: inherit; font-size: 13px; }.approve { background: #7044d8; color: white; border: 1px solid #7044d8; }.reject { background: #fff; color: #bd5062; border: 1px solid #edd5dc; }.error { color: #b84959; font-size: 13px; }
-.history { padding-top: 20px; color: #82768e; font-size: 12px; }.history h3 { font-size: 14px; color: #52445e; }.history-item { padding: 12px 0; border-top: 1px solid #f0ebf6; }.history-item span { margin-left: 10px; }.history-item p { margin-bottom: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-@media (max-width: 600px) { header, .detail-body { padding: 18px 16px; }.author b { margin-left: 0; } }
+.moment-review-dialog { box-sizing: border-box; width: 660px; max-width: calc(100vw - 24px); max-height: calc(100dvh - 36px); padding: 0; border: 1px solid #ebeef5; border-radius: 6px; color: #303133; background: #fff; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22); }
+.moment-review-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
+header { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px; border-bottom: 1px solid #ebeef5; background: #f8f8f9; } header small { color: #909399; font-size: 12px; } h2 { margin: 4px 0 0; font-size: 17px; color: #303133; }.close { border: 0; background: transparent; border-radius: 4px; color: #909399; font-size: 22px; width: 32px; height: 32px; cursor: pointer; }.close:hover { color: #303133; background: #ebeef5; }
+.detail-body { padding: 20px 24px; }.author { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }.author span { font-size: 12px; color: #909399; }.author b { margin-left: auto; font-size: 12px; border-radius: 3px; padding: 3px 9px; font-weight: 500; }.pending { color: #e6a23c; background: #fdf6ec; border: 1px solid #faecd8; }.approved { color: #67c23a; background: #f0f9eb; border: 1px solid #e1f3d8; }.rejected { color: #f56c6c; background: #fef0f0; border: 1px solid #fde2e2; }
+.full-content { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.75; font-size: 14px; margin: 16px 0; padding: 12px; background: #fafafa; border: 1px solid #ebeef5; border-radius: 4px; }.review-note { padding: 10px 12px; background: #fdf6ec; border: 1px solid #faecd8; border-radius: 4px; color: #e6a23c; font-size: 13px; }
+.decision-form { border-top: 1px solid #ebeef5; margin-top: 18px; padding-top: 16px; }label { display: block; font-size: 13px; font-weight: 600; color: #606266; }label span { font-weight: 400; font-size: 12px; color: #909399; margin-left: 8px; }textarea { box-sizing: border-box; width: 100%; margin-top: 8px; border: 1px solid #dcdfe6; border-radius: 4px; padding: 10px 12px; resize: vertical; font: inherit; font-size: 13px; }textarea:focus { outline: none; border-color: #409eff; }.actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; }button { cursor: pointer; }button:disabled { opacity: .55; cursor: not-allowed; }.actions button { padding: 8px 18px; border-radius: 4px; font: inherit; font-size: 13px; }.approve { background: #409eff; color: white; border: 1px solid #409eff; }.approve:hover:not(:disabled) { background: #66b1ff; border-color: #66b1ff; }.reject { background: #fef0f0; color: #f56c6c; border: 1px solid #fbc4c4; }.reject:hover:not(:disabled) { background: #f56c6c; color: #fff; border-color: #f56c6c; }.error { color: #f56c6c; font-size: 13px; }
+.history { padding-top: 18px; color: #606266; font-size: 12px; }.history h3 { font-size: 14px; color: #303133; margin: 0 0 8px; }.history-item { padding: 10px 0; border-top: 1px solid #ebeef5; }.history-item span { margin-left: 10px; color: #909399; }.history-item p { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; color: #606266; }
+@media (max-width: 600px) { header, .detail-body { padding: 14px 16px; }.author b { margin-left: 0; } }
 </style>

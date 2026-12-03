@@ -90,13 +90,55 @@ internal fun QumiMomentDetailScreen(
     }
 
     Dialog(onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        Box(Modifier.fillMaxSize().background(Color.White)) {
-            Box(Modifier.fillMaxWidth().height(250.dp)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = true)) {
+        // 使用 decorFitsSystemWindows = true + AdjustResize 与实际 contentFrame 高度测量，防止 Dialog 测量全屏高度导致底部输入框被裁切或顶栏滑入状态栏
+        val dialogView = androidx.compose.ui.platform.LocalView.current
+        val dialogDensity = androidx.compose.ui.platform.LocalDensity.current
+        var viewportHeightPx by remember { mutableIntStateOf(0) }
+        SideEffect {
+            (dialogView.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.apply {
+                setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
+                setBackgroundDrawableResource(android.R.color.white)
+                addFlags(android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+                @Suppress("DEPRECATION")
+                statusBarColor = android.graphics.Color.parseColor("#ECE8FF")
+                @Suppress("DEPRECATION")
+                navigationBarColor = android.graphics.Color.WHITE
+                @Suppress("DEPRECATION")
+                setSoftInputMode(
+                    android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                        android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN,
+                )
+                androidx.core.view.WindowCompat.getInsetsController(this, decorView).apply {
+                    isAppearanceLightStatusBars = true
+                    isAppearanceLightNavigationBars = true
+                }
+            }
+        }
+        DisposableEffect(dialogView) {
+            val contentFrame = (dialogView.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+                ?.findViewById<android.view.View>(android.R.id.content)
+                ?: (dialogView.parent?.parent as? android.view.View)
+            val listener = android.view.View.OnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
+                val h = bottom - top
+                if (h > 0 && h != viewportHeightPx) viewportHeightPx = h
+            }
+            if (contentFrame != null) {
+                if (contentFrame.height > 0) viewportHeightPx = contentFrame.height
+                contentFrame.addOnLayoutChangeListener(listener)
+            }
+            onDispose { contentFrame?.removeOnLayoutChangeListener(listener) }
+        }
+        val viewportModifier = if (viewportHeightPx > 0) {
+            Modifier.fillMaxWidth().height(with(dialogDensity) { viewportHeightPx.toDp() })
+        } else {
+            Modifier.fillMaxSize()
+        }
+        Box(viewportModifier.background(Color.White)) {
+            Box(Modifier.fillMaxWidth().height(210.dp)
                 .background(Brush.horizontalGradient(listOf(Color(0xFFE3DDFF), Color(0xFFD7E9FF))))
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color.White))))
-        Column(Modifier.fillMaxSize()
-            .windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
+        Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().height(54.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回动态")
@@ -211,7 +253,7 @@ internal fun QumiMomentDetailScreen(
             QumiCommentComposer(value = draft, onValueChange = { draft = it },
                 image = commentImage, onImageChange = { commentImage = it }, busy = busy,
                 onSend = { sendComment() }, focusRequester = commentFocus,
-                modifier = Modifier.padding(bottom = 28.dp))
+                modifier = Modifier.padding(bottom = 4.dp))
             }
         }
         }

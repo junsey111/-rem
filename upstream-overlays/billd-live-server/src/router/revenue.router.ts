@@ -8,9 +8,19 @@ import { INTERNAL_SERVICE_KEY, REVENUE_API_URL } from '@/config/secret';
 import { ALLOW_HTTP_CODE } from '@/constant';
 import { CustomError } from '@/model/customError.model';
 import { publishAcceptedGift } from '@/service/gift-broadcast';
+import { terminateLiveRoom } from '@/service/media-authority';
 import axios from '@/utils/request';
 
 const revenueRouter = new Router({ prefix: '/revenue' });
+let lastLiveSessionId = 0;
+
+function nextLiveSessionId(): number {
+  let id = Date.now() * 1000 + crypto.randomInt(1000);
+  if (id <= lastLiveSessionId) id = lastLiveSessionId + 1;
+  if (!Number.isSafeInteger(id)) throw new CustomError('直播编号生成失败，请稍后重试', 503, 503);
+  lastLiveSessionId = id;
+  return id;
+}
 
 // Preserve actionable business refusals instead of presenting them as server errors.
 revenueRouter.use(async (_ctx, next) => {
@@ -25,6 +35,9 @@ revenueRouter.use(async (_ctx, next) => {
       INVALID_CURSOR: '记录分页已失效，请刷新后重试',
       INVALID_REQUEST_ID: '送礼单号格式有误，请核对后重试',
       LIVE_PROFILE_REQUIRED: '请完善年龄和地区，并确认账号具备开播权限',
+      LIVE_ALREADY_OPEN: '已有直播进行中，请先结束原直播',
+      LIVE_SESSION_ID_CONFLICT: '直播编号冲突，请稍后重试',
+      LIVE_SESSION_CLOSED: '直播已结束，请重新开播',
     };
     const message = messages[error.response?.data?.code];
     if (status && status >= 400 && status < 500 && message) {
@@ -325,14 +338,15 @@ revenueRouter.post('/gifts/send', async (ctx, next) => {
 
 revenueRouter.post('/lives/start', async (ctx, next) => {
   const user = await requireUser(ctx);
-  const liveSessionId = Date.now() * 1000 + crypto.randomInt(1000);
+  const liveSessionId = nextLiveSessionId();
+  const roomId = String(100000 + Number(user.id));
   await syncRevenueUser(user);
   const result = await postRevenue('/v1/internal/lives', {
     live_session_id: liveSessionId,
     creator_id: Number(user.id),
     campaign_id: ctx.request.body?.campaign_id ? Number(ctx.request.body.campaign_id) : null,
   }, undefined, true);
-  successHandler({ ctx, data: { ...result, live_session_id: liveSessionId } });
+  successHandler({ ctx, data: { ...result, live_session_id: liveSessionId, room_id: roomId } });
   await next();
 });
 
@@ -422,9 +436,29 @@ revenueRouter.get('/campaigns/:id/leaderboard', async (ctx, next) => {
 
 revenueRouter.post('/lives/:id/close', async (ctx, next) => {
   await requireUser(ctx);
-  const result = await axios.post(`${REVENUE_API_URL}/v1/lives/${encodeURIComponent(ctx.params.id)}/close`, {}, {
-    headers: { Authorization: ctx.headers.authorization || '' },
-  });
+  const cleanupLocal = async () => {
+    // The revenue service owns settlement state; this gateway owns sockets and
+    // media resources. Reconciliation remains a fallback for failed cleanup.
+    try {
+      await terminateLiveRoom(ctx.params.id, false, '主播已结束直播');
+    } catch (error) {
+      console.error(`Live room ${ctx.params.id} cleanup failed`, error);
+    }
+  };
+  let result;
+  try {
+    result = await axios.post(`${REVENUE_API_URL}/v1/lives/${encodeURIComponent(ctx.params.id)}/close`, {}, {
+      headers: { Authorization: ctx.headers.authorization || '' },
+    });
+  } catch (error) {
+    // A repeated close can return 404/409 after Revenue has already committed
+    // the state change. Still remove local sockets and media in that case.
+    if (axiosClient.isAxiosError(error) && [404, 409].includes(error.response?.status || 0)) {
+      await cleanupLocal();
+    }
+    throw error;
+  }
+  await cleanupLocal();
   successHandler({ ctx, data: result });
   await next();
 });

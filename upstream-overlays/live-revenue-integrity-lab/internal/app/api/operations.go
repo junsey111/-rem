@@ -25,6 +25,10 @@ type moderationAction struct {
 	CreatedAt  time.Time `json:"created_at"`
 }
 
+func stableRoomID(creatorID uint64) string {
+	return strconv.FormatUint(100000+creatorID, 10)
+}
+
 const moderationColumns = `SELECT action_id,request_id,operator_id,live_session_id,reason,created_at FROM moderation_actions `
 
 func scanModeration(row receiptScanner) (moderationAction, error) {
@@ -144,9 +148,11 @@ func (s *Server) listOperations(w http.ResponseWriter, r *http.Request, kind str
 			var live struct {
 				ID        uint64    `json:"live_session_id,string"`
 				CreatorID uint64    `json:"creator_id,string"`
+				RoomID    string    `json:"room_id"`
 				StartedAt time.Time `json:"started_at"`
 			}
 			err = rows.Scan(&live.ID, &live.CreatorID, &live.StartedAt)
+			live.RoomID = stableRoomID(live.CreatorID)
 			items = append(items, live)
 			ids = append(ids, live.ID)
 		}

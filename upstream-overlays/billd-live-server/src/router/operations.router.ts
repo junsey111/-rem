@@ -16,6 +16,7 @@ import MomentModeration from '@/model/momentModeration.model';
 import sequelize from '@/config/mysql';
 import MomentReview from '@/model/momentReview.model';
 import { approvedMomentSql, momentReviewFields } from '@/service/moment-review';
+import { terminateLiveRoom } from '@/service/media-authority';
 
 const router = new Router({ prefix: '/operations' });
 
@@ -30,10 +31,17 @@ async function operationsRevenue(path: string, method = 'GET', data?: any) {
     const messages = {
       INVALID_CURSOR: '记录分页已失效，请刷新', INVALID_OPERATION: '操作信息有误，请检查原因和单号',
       OPERATION_CONFLICT: '该单号已用于其他操作，请核对原操作记录',
-      LIVE_SESSION_NOT_FOUND: '直播记录已不存在，请刷新', OPERATION_NOT_FOUND: '尚未查到已确认操作，请继续核实原单号',
+      LIVE_SESSION_NOT_FOUND: '直播记录已不存在，请刷新',
+      LIVE_SESSION_STATE_INVALID: '直播状态已改变，请刷新后重试',
+      LIVE_SESSION_CLOSED: '直播已结束，请刷新',
+      OPERATION_NOT_FOUND: '尚未查到已确认操作，请继续核实原单号',
     };
     const message = messages[code];
-    if (message && error.response?.status && error.response.status < 500) throw new CustomError(message, error.response.status, error.response.status);
+    if (message && error.response?.status && error.response.status < 500) {
+      const custom = new CustomError(message, error.response.status, error.response.status);
+      (custom as any).businessCode = code;
+      throw custom;
+    }
     throw new CustomError('操作服务暂时不可用，结果未确认时请核实原单号', 503, 503);
   }
 }
@@ -66,9 +74,16 @@ router.post('/lives/:id/close', async ctx => {
   }
   try {
     const result = await operationsRevenue(`lives/${id}/close`, 'POST', { request_id: requestId, reason, operator_id: Number(operator.id) });
+    try { await terminateLiveRoom(id, true, reason.trim()); }
+    catch { console.error(`Live room ${id} termination notification failed`); }
     successHandler({ ctx, data: result });
   } catch (error) {
-    if (!(error instanceof CustomError) || ![400,404].includes(error.statusCode)) throw error;
+    const businessCode = (error as any)?.businessCode;
+    if (['LIVE_SESSION_NOT_FOUND', 'LIVE_SESSION_STATE_INVALID', 'LIVE_SESSION_CLOSED'].includes(businessCode)) {
+      try { await terminateLiveRoom(id, true, reason.trim()); }
+      catch { console.error(`Live room ${id} termination notification failed`); }
+    }
+    if (!(error instanceof CustomError) || ![400, 404, 409].includes(error.statusCode)) throw error;
     ctx.status = error.statusCode;
     ctx.body = { code: error.errorCode, moderation_outcome: 'REJECTED', message: error.message };
   }
@@ -173,13 +188,16 @@ router.get('/moments', async ctx => {
   const ids = page.map(item => item.id);
   const [authors, media, likes, comments, reviews] = await Promise.all([
     userModel.findAll({ where: { id: { [Op.in]: [...new Set(page.map(item => item.user_id))] } }, attributes: ['id', 'username'], raw: true }),
-    MomentMedia.findAll({ where: { moment_id: { [Op.in]: ids } }, attributes: ['moment_id', 'media_kind'], raw: true }),
+    ids.length ? sequelize.query(
+      'SELECT moment_id, content_type FROM user_moment_media WHERE moment_id IN (:ids)',
+      { replacements: { ids }, type: 'SELECT' },
+    ) : [],
     MomentLike.findAll({ where: { moment_id: { [Op.in]: ids } }, attributes: ['moment_id', [fn('COUNT', col('moment_id')), 'count']], group: ['moment_id'], raw: true }),
     MomentComment.findAll({ where: { moment_id: { [Op.in]: ids }, visible: true }, attributes: ['moment_id', [fn('COUNT', col('moment_id')), 'count']], group: ['moment_id'], raw: true }),
     MomentReview.findAll({ where: { moment_id: { [Op.in]: ids } }, raw: true }),
   ]);
   const names = new Map(authors.map((row: any) => [Number(row.id), row.username]));
-  const kinds = new Map(media.map((row: any) => [String(row.moment_id), row.media_kind]));
+  const kinds = new Map((media as any[]).map((row: any): [string, string] => [String(row.moment_id), String(row.content_type || '').startsWith('video/') ? 'video' : 'image']));
   const likeCounts = new Map(likes.map((row: any) => [String(row.moment_id), Number(row.count)]));
   const commentCounts = new Map(comments.map((row: any) => [String(row.moment_id), Number(row.count)]));
   const reviewById = new Map(reviews.map((row: any) => [String(row.moment_id), row]));

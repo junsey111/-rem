@@ -15,11 +15,20 @@ export const Moment = sequelize.define('user_moment', {
 });
 
 export const MomentMedia = sequelize.define('user_moment_media', {
-  moment_id: { type: DataTypes.BIGINT.UNSIGNED, primaryKey: true },
-  media_kind: { type: DataTypes.STRING(8), allowNull: false },
+  id: { type: DataTypes.BIGINT.UNSIGNED, primaryKey: true, autoIncrement: true },
+  moment_id: { type: DataTypes.BIGINT.UNSIGNED, allowNull: true },
+  user_id: { type: DataTypes.INTEGER.UNSIGNED, allowNull: false },
+  storage_name: { type: DataTypes.STRING(64), allowNull: false, unique: true },
   content_type: { type: DataTypes.STRING(32), allowNull: false },
-  bytes: { type: DataTypes.BLOB('long'), allowNull: false },
-}, { freezeTableName: true, timestamps: false });
+  byte_length: { type: DataTypes.INTEGER.UNSIGNED, allowNull: false },
+  width: { type: DataTypes.INTEGER.UNSIGNED, allowNull: false },
+  height: { type: DataTypes.INTEGER.UNSIGNED, allowNull: false },
+  sha256: { type: DataTypes.STRING(64), allowNull: false },
+}, {
+  freezeTableName: true,
+  createdAt: 'created_at',
+  updatedAt: false,
+});
 
 export const MomentLike = sequelize.define('user_moment_like', {
   moment_id: { type: DataTypes.BIGINT.UNSIGNED, primaryKey: true },

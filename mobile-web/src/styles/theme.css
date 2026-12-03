@@ -1,0 +1,144 @@
+/* 现场 UI 全局设计令牌：完整对齐 Android LiveStyle.kt 视觉规范与安全区适配 */
+:root {
+  --canvas: #F5F6F8;
+  --surface: #FFFFFF;
+  --raised: #EEF1F3;
+  --line: #E6E9EF;
+  --card-border: #EBEFF5;
+  --ink: #171A20;
+  --ink-secondary: #3E4452;
+  --muted: #6B7382;
+  --subtle: #9BA2B0;
+
+  --live: #E94755;
+  --live-soft: #FFE9EC;
+  --accent: #7044D8;
+  --accent-bright: #8C63F6;
+  --accent-soft: #F1ECFF;
+  --dialog-surface: #FDFCFF;
+  --sheet-surface: #FFFFFF;
+
+  --teal: #087F78;
+  --teal-soft: #E5F4F1;
+  --gold: #A96B13;
+  --gold-soft: #FFF2D9;
+
+  --stage: #14191D;
+  --stage-surface: #22282C;
+  --night-top: #15102E;
+  --night-mid: #251B4D;
+  --night-bottom: #121024;
+  --live-sheet-bg: linear-gradient(180deg, #232433 0%, #161722 100%);
+  --live-card: #28293A;
+  --live-border: #2F3144;
+  --glass-fill: rgba(255, 255, 255, 0.133);
+  --glass-fill-strong: rgba(255, 255, 255, 0.20);
+  --glass-border: rgba(255, 255, 255, 0.157);
+
+  --header-aurora: linear-gradient(180deg, #E8E2FF 0%, #E5EEFF 46%, rgba(245, 246, 248, 0) 100%);
+  --accent-gradient: linear-gradient(90deg, #8C63F6 0%, #7044D8 100%);
+  --night-stage: linear-gradient(180deg, #15102E 0%, #251B4D 45%, #121024 100%);
+
+  --radius-small: 10px;
+  --radius-card: 16px;
+  --radius-large: 18px;
+  --radius-sheet: 24px;
+  --radius-dialog: 22px;
+
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --tabbar-height: 64px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+*::-webkit-scrollbar {
+  display: none;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  min-height: 100%;
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: 'PingFang SC', 'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overscroll-behavior-y: contain;
+}
+
+#app {
+  min-height: 100dvh;
+  width: 100%;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+  border: none;
+  background: none;
+  padding: 0;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+img {
+  display: block;
+  max-width: 100%;
+}
+
+/* 通用按压反馈动画 */
+.qumi-press {
+  transition: transform 0.14s ease, opacity 0.14s ease;
+}
+
+.qumi-press:active:not(:disabled) {
+  transform: scale(0.975);
+}
+
+/* 通用白底微描边卡片 */
+.qumi-card {
+  background: var(--surface);
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius-large);
+}
+
+/* 骨架屏扫光动画 */
+@keyframes qumi-shimmer {
+  0% {
+    background-position: -240px 0;
+  }
+  100% {
+    background-position: calc(240px + 100%) 0;
+  }
+}
+
+.qumi-skeleton {
+  background: linear-gradient(90deg, #ECEEF3 25%, #F6F7FA 50%, #ECEEF3 75%);
+  background-size: 240px 100%;
+  animation: qumi-shimmer 1.25s infinite linear;
+}
+
+/* 响应式主体容器，平板与桌面端自动居中收敛 */
+.qumi-container {
+  width: 100%;
+  max-width: 760px;
+  margin-inline: auto;
+}

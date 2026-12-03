@@ -1,5 +1,7 @@
 import Router from 'koa-router';
 import sharp from 'sharp';
+import crypto from 'crypto';
+import fs from 'fs';
 import { fn, literal, Op, col } from 'sequelize';
 
 import { authJwt } from '@/app/auth/authJwt';
@@ -7,6 +9,7 @@ import { RequestRateLimiter } from '@/app/request-rate';
 import successHandler from '@/app/handler/success-handle';
 import { REVENUE_API_URL } from '@/config/secret';
 import { CustomError } from '@/model/customError.model';
+import sequelize from '@/config/mysql';
 import User from '@/model/user.model';
 import FollowRelation from '@/model/followRelation.model';
 import { Moment, MomentComment, MomentCommentMedia, MomentFavorite, MomentLike, MomentMedia } from '@/model/moment.model';
@@ -14,6 +17,7 @@ import DailyCheckin from '@/model/dailyCheckin.model';
 import axios from '@/utils/request';
 import MomentReview from '@/model/momentReview.model';
 import { approvedMomentSql, momentReviewFields } from '@/service/moment-review';
+import { momentMediaPath, newMomentStorageName, removeMomentMedia, statMomentMedia, writeMomentMedia } from '@/service/moment-media';
 
 const router = new Router({ prefix: '/moments' });
 const rate = new RequestRateLimiter();
@@ -56,13 +60,13 @@ async function normalizedMedia(kind: 'image' | 'video', input: Buffer) {
       if (!['jpeg', 'png', 'webp'].includes(metadata.format || '') || (metadata.pages || 1) > 1) throw Error('format');
       const bytes = await sharp(input, { limitInputPixels: 20000000, failOn: 'warning' })
         .rotate().resize(1440, 1440, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer();
-      return { kind, contentType: 'image/jpeg', bytes };
+      return { kind, contentType: 'image/jpeg', bytes, width: metadata.width || 0, height: metadata.height || 0 };
     } catch { throw new CustomError('图片仅支持静态 JPEG、PNG、WebP', 400, 400); }
   }
   const isMp4 = input.length >= 12 && input.toString('ascii', 4, 8) === 'ftyp';
   const isWebm = input.length >= 4 && input.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]));
   if (!isMp4 && !isWebm) throw new CustomError('视频仅支持 MP4 或 WebM', 400, 400);
-  return { kind, contentType: isMp4 ? 'video/mp4' : 'video/webm', bytes: input };
+  return { kind, contentType: isMp4 ? 'video/mp4' : 'video/webm', bytes: input, width: 0, height: 0 };
 }
 
 async function currentUser(ctx) {
@@ -130,9 +134,9 @@ router.get('/tasks/today', async ctx => {
   const user = await currentUser(ctx);
   const today = { [Op.gte]: literal('UTC_DATE()') };
   const [published, liked, commented] = await Promise.all([
-    Moment.count({ where: { user_id: user.id, visible: true, createdAt: today } }),
-    MomentLike.count({ where: { user_id: user.id, createdAt: today } }),
-    MomentComment.count({ where: { user_id: user.id, createdAt: today, visible: true } }),
+    Moment.count({ where: { user_id: user.id, visible: true, created_at: today } }),
+    MomentLike.count({ where: { user_id: user.id, created_at: today } }),
+    MomentComment.count({ where: { user_id: user.id, created_at: today, visible: true } }),
   ]);
   successHandler({ ctx, data: { published, liked, commented } });
 });
@@ -198,12 +202,12 @@ router.get('/interactions', async ctx => {
   const userIds = [...new Set([...page.map(item => Number(item.row.user_id)), ...moments.map(row => Number(row.user_id))])];
   const [users, media, commentCounts]: any[][] = await Promise.all([
     userIds.length ? User.findAll({ attributes: ['id', 'username', 'avatar'], where: { id: { [Op.in]: userIds }, status: 1 }, raw: true }) : [],
-    momentIds.length ? MomentMedia.findAll({ attributes: ['moment_id', 'media_kind'], where: { moment_id: { [Op.in]: momentIds } }, raw: true }) : [],
+    momentIds.length ? MomentMedia.findAll({ attributes: ['moment_id', 'content_type'], where: { moment_id: { [Op.in]: momentIds } }, raw: true }) : [],
     momentIds.length ? MomentComment.findAll({ attributes: ['moment_id', [fn('COUNT', col('moment_id')), 'count']],
       where: { moment_id: { [Op.in]: momentIds }, visible: true }, group: ['moment_id'], raw: true }) : [],
   ]);
   const userById = new Map(users.map(row => [Number(row.id), row]));
-  const mediaById = new Map(media.map(row => [String(row.moment_id), row.media_kind]));
+  const mediaById = new Map(media.map(row => [String(row.moment_id), String(row.content_type || '').startsWith('video/') ? 'video' : 'image']));
   const countById = new Map(commentCounts.map(row => [String(row.moment_id), Number(row.count)]));
   const interactions = page.map(({ source, row }) => {
     const moment = momentById.get(String(row.moment_id));
@@ -239,8 +243,8 @@ router.get('/', async ctx => {
   const conditions: any[] = [{ visible: true }];
   if (scope === 'mine' || scope === 'mine_post' || scope === 'mine_video') {
     conditions.push({ user_id: user.id });
-    if (scope === 'mine_video') conditions.push({ id: { [Op.in]: literal("(SELECT moment_id FROM user_moment_media WHERE media_kind = 'video')") } });
-    if (scope === 'mine_post') conditions.push({ id: { [Op.notIn]: literal("(SELECT moment_id FROM user_moment_media WHERE media_kind = 'video')") } });
+    if (scope === 'mine_video') conditions.push({ id: { [Op.in]: literal("(SELECT moment_id FROM user_moment_media WHERE content_type LIKE 'video/%')") } });
+    if (scope === 'mine_post') conditions.push({ id: { [Op.notIn]: literal("(SELECT moment_id FROM user_moment_media WHERE content_type LIKE 'video/%')") } });
   }
   else {
     conditions.push(literal(approvedMomentSql));
@@ -248,15 +252,15 @@ router.get('/', async ctx => {
     conditions.push({ user_id: { [Op.notIn]: blockedUserIds(Number(user.id)) } });
     if (scope === 'following') conditions.push({ user_id: { [Op.in]: literal(`(SELECT followed_id FROM user_follow_relation WHERE follower_id = ${Number(user.id)})`) } });
     if (scope === 'user') conditions.push({ user_id: Number(targetUserId) });
-    if (scope === 'video') conditions.push({ id: { [Op.in]: literal("(SELECT moment_id FROM user_moment_media WHERE media_kind = 'video')") } });
+    if (scope === 'video') conditions.push({ id: { [Op.in]: literal("(SELECT moment_id FROM user_moment_media WHERE content_type LIKE 'video/%')") } });
     if (scope === 'liked_post' || scope === 'liked_video')
       conditions.push({ id: { [Op.in]: literal(`(SELECT moment_id FROM user_moment_like WHERE user_id = ${Number(user.id)})`) } });
     if (scope === 'favorite_video')
       conditions.push({ id: { [Op.in]: literal(`(SELECT moment_id FROM user_moment_favorite WHERE user_id = ${Number(user.id)})`) } });
     if (scope === 'liked_video' || scope === 'favorite_video')
-      conditions.push({ id: { [Op.in]: literal("(SELECT moment_id FROM user_moment_media WHERE media_kind = 'video')") } });
+      conditions.push({ id: { [Op.in]: literal("(SELECT moment_id FROM user_moment_media WHERE content_type LIKE 'video/%')") } });
     if (scope === 'liked_post')
-      conditions.push({ id: { [Op.notIn]: literal("(SELECT moment_id FROM user_moment_media WHERE media_kind = 'video')") } });
+      conditions.push({ id: { [Op.notIn]: literal("(SELECT moment_id FROM user_moment_media WHERE content_type LIKE 'video/%')") } });
   }
   const where: any = { [Op.and]: conditions };
   if (before) where.id = { [Op.lt]: before };
@@ -273,7 +277,10 @@ router.get('/', async ctx => {
     ids.length ? MomentLike.findAll({ attributes: ['moment_id'], where: { moment_id: { [Op.in]: ids }, user_id: user.id }, raw: true }) : [],
     ids.length ? MomentFavorite.findAll({ attributes: ['moment_id'], where: { moment_id: { [Op.in]: ids }, user_id: user.id }, raw: true }) : [],
     ids.length ? MomentFavorite.findAll({ attributes: ['moment_id', [fn('COUNT', col('moment_id')), 'count']], where: { moment_id: { [Op.in]: ids } }, group: ['moment_id'], raw: true }) : [],
-    ids.length ? MomentMedia.findAll({ attributes: ['moment_id', 'media_kind'], where: { moment_id: { [Op.in]: ids } }, raw: true }) : [],
+    ids.length ? sequelize.query(
+      'SELECT moment_id, content_type FROM user_moment_media WHERE moment_id IN (:ids)',
+      { replacements: { ids }, type: 'SELECT' },
+    ) : [],
     ids.length ? MomentReview.findAll({ where: { moment_id: { [Op.in]: ids } }, raw: true }) : [],
   ]);
   const authorById = new Map(authors.map((author: any): [number, any] => [Number(author.id), author]));
@@ -283,7 +290,7 @@ router.get('/', async ctx => {
   const likedIds = new Set(liked.map((item: any) => String(item.moment_id)));
   const favoriteIds = new Set(favorites.map((item: any) => String(item.moment_id)));
   const favoriteCountById = new Map(favoriteCounts.map((item: any): [string, number] => [String(item.moment_id), Number(item.count)]));
-  const mediaById = new Map(media.map((item: any): [string, string] => [String(item.moment_id), item.media_kind]));
+  const mediaById = new Map((media as any[]).map((item: any): [string, string] => [String(item.moment_id), String(item.content_type || '').startsWith('video/') ? 'video' : 'image']));
   const reviewById = new Map(reviews.map((item: any): [string, any] => [String(item.moment_id), item]));
   const moments = page.map(row => ({ id: String(row.id), user_id: Number(row.user_id), content: row.content, created_at: row.created_at, hidden: Boolean(row.hidden),
     author: authorById.get(Number(row.user_id)) || null, like_count: countById.get(String(row.id)) || 0,
@@ -300,16 +307,20 @@ router.get('/:id/media', async ctx => {
   const user = await currentUser(ctx);
   if (!/^[1-9][0-9]{0,19}$/.test(ctx.params.id) || !await visibleMoment(ctx.params.id, Number(user.id)))
     throw new CustomError('媒体不存在或不可查看', 404, 404);
-  const media: any = await MomentMedia.findByPk(ctx.params.id);
+  const media: any = await MomentMedia.findOne({ where: { moment_id: ctx.params.id }, order: [['id', 'DESC']] });
   if (!media) throw new CustomError('媒体不存在', 404, 404);
-  const bytes: Buffer = media.bytes;
-  const size = bytes.length;
+  const file = momentMediaPath(String(media.storage_name));
+  const size = (await statMomentMedia(String(media.storage_name))).size;
   ctx.type = media.content_type;
   ctx.set('X-Content-Type-Options', 'nosniff');
   ctx.set('Cache-Control', 'private, max-age=60');
   ctx.set('Accept-Ranges', 'bytes');
   const range = ctx.get('range');
-  if (!range) { ctx.body = bytes; return; }
+  if (!range) {
+    ctx.set('Content-Length', String(size));
+    ctx.body = fs.createReadStream(file);
+    return;
+  }
   const match = /^bytes=(\d*)-(\d*)$/.exec(range);
   const suffix = match && !match[1] ? Number(match[2]) : 0;
   const start = match && match[1] ? Number(match[1]) : Math.max(0, size - suffix);
@@ -323,7 +334,7 @@ router.get('/:id/media', async ctx => {
   ctx.status = 206;
   ctx.set('Content-Range', `bytes ${start}-${last}/${size}`);
   ctx.set('Content-Length', String(last - start + 1));
-  ctx.body = bytes.subarray(start, last + 1);
+  ctx.body = fs.createReadStream(file, { start, end: last });
 });
 
 router.get('/:id/comments', async ctx => {
@@ -480,12 +491,22 @@ router.post('/', async ctx => {
     const media = await normalizedMedia(meta.kind, input);
     const database = Moment.sequelize;
     if (!database) throw Error('Moment database is unavailable');
-    const row: any = await database.transaction(async transaction => {
-      const moment: any = await Moment.create({ user_id: user.id, content: meta.content }, { transaction });
-      await MomentReview.create({ moment_id: moment.id, status: 'PENDING' }, { transaction });
-      await MomentMedia.create({ moment_id: moment.id, media_kind: media.kind, content_type: media.contentType, bytes: media.bytes }, { transaction });
-      return moment;
-    });
+    const storageName = newMomentStorageName(media.contentType);
+    await writeMomentMedia(storageName, media.bytes);
+    let row: any;
+    try {
+      row = await database.transaction(async transaction => {
+        const moment: any = await Moment.create({ user_id: user.id, content: meta.content }, { transaction });
+        await MomentReview.create({ moment_id: moment.id, status: 'PENDING' }, { transaction });
+        await MomentMedia.create({ moment_id: moment.id, user_id: user.id, storage_name: storageName,
+          content_type: media.contentType, byte_length: media.bytes.length, width: media.width, height: media.height,
+          sha256: crypto.createHash('sha256').update(media.bytes).digest('hex') }, { transaction });
+        return moment;
+      });
+    } catch (error) {
+      await removeMomentMedia(storageName).catch(() => undefined);
+      throw error;
+    }
     successHandler({ ctx, data: { id: String(row.id), user_id: Number(user.id), content: row.content,
       created_at: row.created_at, media_kind: media.kind, media_path: `/moments/${row.id}/media`, review_status: 'PENDING' } });
     return;
@@ -517,7 +538,9 @@ router.delete('/:id', async ctx => {
   if (!/^[1-9][0-9]{0,19}$/.test(ctx.params.id)) throw new CustomError('动态不存在', 404, 404);
   const [updated] = await Moment.update({ visible: false }, { where: { id: ctx.params.id, user_id: user.id, visible: true } });
   if (!updated) throw new CustomError('动态不存在或已删除', 404, 404);
+  const media: any = await MomentMedia.findOne({ where: { moment_id: ctx.params.id }, order: [['id', 'DESC']] });
   await MomentMedia.destroy({ where: { moment_id: ctx.params.id } });
+  if (media?.storage_name) await removeMomentMedia(String(media.storage_name)).catch(() => undefined);
   successHandler({ ctx, data: { id: ctx.params.id, deleted: true } });
 });
 

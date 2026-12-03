@@ -3,6 +3,8 @@ package cn.liveroom.app
 import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
@@ -10,10 +12,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -32,7 +35,7 @@ class BusinessOutbox(context: Context, userId: Long) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BusinessSheet(session:UserSession,api:LivePlatformApi,initialTab:String="withdrawals",reportTarget:Long?=null,onDismiss:()->Unit){
+fun QumiBusinessServicesScreen(session:UserSession,api:LivePlatformApi,initialTab:String="withdrawals",reportTarget:Long?=null,onBack:()->Unit){
     val context=LocalContext.current
     val outbox=remember(session.id){BusinessOutbox(context,session.id)}
     val scope=rememberCoroutineScope()
@@ -117,20 +120,23 @@ fun BusinessSheet(session:UserSession,api:LivePlatformApi,initialTab:String="wit
         outbox.save("/revenue/$tab",body);pending=Result.success(outbox.load());send()
     }catch(e:Exception){error=e.message}}
     if (initialTab == "reports" && reportTarget != null && pending.isSuccess && (pending.getOrNull() == null || pending.getOrNull()?.optString("path") == "/revenue/reports")) {
-        Dialog(onDismissRequest = { if (!busy) onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            QumiReportScreen(content = content, onContent = { content = it }, busy = busy || evidenceUploading, error = error,
-                evidenceReference = evidence, onPickImage = { evidencePicker.launch("image/*") },
-                pending = pending.getOrNull() != null, onBack = { if (!busy) onDismiss() },
-                onSubmit = { submit(it) }, onRetry = { send() })
-            if (reportSubmitted) QumiInfoSheet(
-                title = "举报已提交",
-                message = "平台将核实你提供的内容。",
-                onDismiss = onDismiss,
-            )
-        }
-    } else ModalBottomSheet(onDismissRequest={if(!busy)onDismiss()}){
-        LazyColumn(Modifier.fillMaxWidth().imePadding(),contentPadding=PaddingValues(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-            item{Text("账户服务",style=MaterialTheme.typography.titleLarge);Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){labels.forEach{(key,label)->TextButton(enabled=!busy,onClick={tab=key}){Text(label)}}}}
+        if (reportSubmitted) QumiBusinessSubmittedScreen("举报已提交", "平台将核实你提供的内容。", onBack)
+        else QumiReportScreen(content = content, onContent = { content = it }, busy = busy || evidenceUploading, error = error,
+            evidenceReference = evidence, onPickImage = { evidencePicker.launch("image/*") },
+            pending = pending.getOrNull() != null, onBack = { if (!busy) onBack() },
+            onSubmit = { submit(it) }, onRetry = { send() })
+    } else {
+        Column(Modifier.fillMaxSize().background(LiveStyle.canvas)) {
+            QumiScreenHeader("账户服务", onBack = onBack, onRefresh = { refresh++ })
+            Row(Modifier.fillMaxWidth().background(LiveStyle.surface).padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                labels.forEach { (key, label) ->
+                    TextButton(enabled = !busy, onClick = { tab = key }, modifier = Modifier.weight(1f)) {
+                        Text(label, color = if (tab == key) LiveStyle.accent else LiveStyle.muted, fontSize = 13.sp,
+                            fontWeight = if (tab == key) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
+                    }
+                }
+            }
+            LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item{if(busy)LinearProgressIndicator(Modifier.fillMaxWidth());error?.let{Text(it,color=MaterialTheme.colorScheme.error)};if(pending.isFailure)Text("本地申请记录无法读取，暂不能提交新申请",color=MaterialTheme.colorScheme.error)}
             if(pending.getOrNull()!=null)item{Text("有一笔申请待核实");Text(pending.getOrNull()!!.getJSONObject("body").getString("request_id"));Button(enabled=!busy,onClick={send()}){Text("用原单号核实")}}
             item{when(tab){
@@ -163,6 +169,25 @@ fun BusinessSheet(session:UserSession,api:LivePlatformApi,initialTab:String="wit
             rows.forEach{row->item{HorizontalDivider();Text("${row.optString("withdrawal_id",row.optString("refund_id",row.optString("review_id")))} · ${businessStatus(row.optString("status"))}");Text(row.optString("created_at"));if(row.has("payout_fen"))Text("预计到账 ${formatRmb(row.optLong("payout_fen"))}");if(row.optString("decision_reason").isNotBlank())Text(row.optString("decision_reason"))}}
             if(nextCursor.matches(Regex("[1-9][0-9]*")))item{TextButton(enabled=!busy,onClick={loadMore()}){Text("加载更多记录")}}
         }
+        }
     }
 }
 fun businessStatus(status:String)=mapOf("PENDING" to "待审核","APPROVED" to "已通过","REJECTED" to "已驳回","PAID" to "已登记支付","RESOLVED" to "已处理","DISMISSED" to "不予处理","ACCEPTED" to "连麦中","MUTED" to "已禁言","REMOVED" to "已移除","LEFT" to "已退出")[status]?:status
+
+@Composable
+private fun QumiBusinessSubmittedScreen(title: String, message: String, onBack: () -> Unit) {
+    Column(Modifier.fillMaxSize().background(LiveStyle.canvas)) {
+        QumiScreenHeader(title, onBack)
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 68.dp),
+            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text("已提交", color = LiveStyle.accent, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+            Text(message, color = LiveStyle.muted, fontSize = 14.sp, textAlign = TextAlign.Center)
+            Button(onClick = onBack, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth().height(48.dp)) {
+                Text("返回账户服务")
+            }
+        }
+    }
+}

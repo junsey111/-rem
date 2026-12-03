@@ -52,10 +52,12 @@ internal fun QumiUserAvatar(avatar: String?, name: String, modifier: Modifier = 
             }.getOrNull()
         }
     }
+    // 服务端未挂载 /demo-media/ 时，演示主播头像回退到内置高清海报资源
+    val fallbackAvatar = demoFallbackPoster(avatar)
     Box(modifier.clip(CircleShape).background(Color(0xFFE9E2FF)), contentAlignment = Alignment.Center) {
         if (bitmap != null) Image(bitmap!!.asImageBitmap(), contentDescription = "$name 的头像",
             contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-        else Image(painterResource(R.drawable.qumi_mine_avatar), contentDescription = "$name 的头像",
+        else Image(painterResource(fallbackAvatar), contentDescription = "$name 的头像",
             contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
     }
 }

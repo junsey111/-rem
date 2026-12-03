@@ -2,7 +2,6 @@ package cn.liveroom.app
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Matrix
 import android.opengl.GLES20.*
 import com.pedro.encoder.input.gl.render.filters.BaseFilterRender
 import com.pedro.encoder.utils.gl.GlUtil
@@ -18,8 +17,8 @@ internal class BeautyFilterRenderer(private val tracker: BeautyFaceTracker) : Ba
     private var captureProgram = 0
     private var frameBuffer = IntArray(1)
     private var captureTexture = IntArray(1)
-    private var captureWidth = 256
-    private var captureHeight = 256
+    private var captureWidth = 160
+    private var captureHeight = 160
     private var readBuffer: ByteBuffer? = null
     private val locations = mutableMapOf<String, Int>()
     private var positionAttribute = 0
@@ -29,10 +28,11 @@ internal class BeautyFilterRenderer(private val tracker: BeautyFaceTracker) : Ba
     override fun initGlFilter(context: Context) {
         val vertex = "attribute vec2 aPosition; attribute vec2 aUv; varying vec2 vUv; void main(){ gl_Position=vec4(aPosition,0.0,1.0); vUv=aUv; }"
         program = GlUtil.createProgram(vertex, context.resources.openRawResource(R.raw.camera_beauty_fragment).bufferedReader().use { it.readText() })
-        captureProgram = GlUtil.createProgram(vertex, "precision mediump float; varying vec2 vUv; uniform sampler2D uImage; void main(){ gl_FragColor=texture2D(uImage,vUv); }")
+        // 在片元着色器中直接完成纵向翻转，省去 GL 渲染线程上二次 Bitmap 整帧矩阵拷贝
+        captureProgram = GlUtil.createProgram(vertex, "precision mediump float; varying vec2 vUv; uniform sampler2D uImage; void main(){ gl_FragColor=texture2D(uImage,vec2(vUv.x,1.0-vUv.y)); }")
         positionAttribute = glGetAttribLocation(program, "aPosition")
         uvAttribute = glGetAttribLocation(program, "aUv")
-        captureHeight = (captureWidth.toFloat() * height / width).toInt().coerceIn(128, 480)
+        captureHeight = (captureWidth.toFloat() * height / width).toInt().coerceIn(96, 320)
         glGenTextures(1, captureTexture, 0)
         glBindTexture(GL_TEXTURE_2D, captureTexture[0])
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR)
@@ -78,10 +78,9 @@ internal class BeautyFilterRenderer(private val tracker: BeautyFaceTracker) : Ba
         buffer.rewind()
         glReadPixels(0, 0, captureWidth, captureHeight, GL_RGBA, GL_UNSIGNED_BYTE, buffer)
         buffer.rewind()
-        val bottomUp = Bitmap.createBitmap(captureWidth, captureHeight, Bitmap.Config.ARGB_8888)
-        bottomUp.copyPixelsFromBuffer(buffer)
-        val upright = Bitmap.createBitmap(bottomUp, 0, 0, captureWidth, captureHeight, Matrix().apply { postScale(1f, -1f) }, false)
-        if (upright !== bottomUp) bottomUp.recycle()
+        // captureProgram 已在 GPU 侧完成上下翻转，直接拷贝为正立 Bitmap 提交识别线程
+        val upright = Bitmap.createBitmap(captureWidth, captureHeight, Bitmap.Config.ARGB_8888)
+        upright.copyPixelsFromBuffer(buffer)
         tracker.submit(upright)
         glDisableVertexAttribArray(p)
         glDisableVertexAttribArray(uv)

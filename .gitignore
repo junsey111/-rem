@@ -16,3 +16,9 @@ local.properties
 third_party/*/
 !third_party/.keep
 third_party/rem/
+
+# local leftover and generated media not tracked
+/NUL
+/qingming-video/
+/gift-effects/out/
+

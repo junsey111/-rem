@@ -3,15 +3,18 @@ package cn.liveroom.app
 import android.app.Activity
 import androidx.activity.compose.LocalActivity
 import android.content.Context
-import android.view.Gravity
-import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.core.view.WindowCompat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +23,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -37,7 +41,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Email
@@ -53,7 +56,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -63,6 +65,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.Alignment
@@ -77,7 +80,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -91,7 +94,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -141,29 +143,47 @@ internal fun QumiSampleLiveViewer(initialIndex: Int, userId: Long, token: String
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var participantUser by remember { mutableStateOf<PublicUser?>(null) }
+    var participantFallback by remember { mutableStateOf<DemoProfile?>(null) }
     var demoUser by remember { mutableStateOf<PublicUser?>(null) }
+    var localFollowed by remember { mutableStateOf(false) }
     var userLoading by remember { mutableStateOf(false) }
     var userError by remember { mutableStateOf<String?>(null) }
     var profileOpen by remember { mutableStateOf(false) }
     var followBusy by remember { mutableStateOf(false) }
     var followNotice by remember { mutableStateOf<String?>(null) }
     var profileRefresh by remember { mutableIntStateOf(0) }
+    // 本地演示关注状态读写，保证无预设服务端演示账号时也能顺畅点击关注与取消
+    fun toggleLocalFollow() {
+        val next = !localFollowed
+        localFollowed = next
+        val title = liveRooms[pager.currentPage].title
+        context.getSharedPreferences("demo_live_follow_$userId", Context.MODE_PRIVATE)
+            .edit().putBoolean(title, next).apply()
+        followNotice = if (next) "已关注" else "已取消关注"
+    }
     LaunchedEffect(pager.currentPage, profileRefresh) {
         demoUser = null; userLoading = true; userError = null
+        val spec = demoProfiles[pager.currentPage % demoProfiles.size]
+        val legacy = context.getSharedPreferences("demo_live_follow_$userId", Context.MODE_PRIVATE)
+        val title = liveRooms[pager.currentPage].title
+        localFollowed = legacy.getBoolean(title, false)
         try {
-            val spec = demoProfiles[pager.currentPage % demoProfiles.size]
-            demoUser = LivePlatformApi().searchUsers(token, spec.publicId.toString()).firstOrNull { it.publicId == spec.publicId }
-                ?: error("演示资料暂不可用，请稍后重试")
-            cacheDemoProfile(context, demoUser!!)
-            val legacy = context.getSharedPreferences("demo_live_follow_$userId", Context.MODE_PRIVATE)
-            val title = liveRooms[pager.currentPage].title
-            if (legacy.getBoolean(title, false)) {
-                if (demoUser?.isFollowing == false) LivePlatformApi().setFollowing(token, demoUser!!.id, true)
-                demoUser = demoUser?.copy(isFollowing = true)
-                legacy.edit().remove(title).apply()
+            // 优先匹配服务端预设演示账号；未预设时静默退回本地演示状态，不弹出阻塞提示框
+            val found = LivePlatformApi().searchUsers(token, spec.publicId.toString())
+                .firstOrNull { it.publicId == spec.publicId }
+            if (found != null) {
+                demoUser = found
+                cacheDemoProfile(context, found)
+                if (localFollowed) {
+                    if (!found.isFollowing) LivePlatformApi().setFollowing(token, found.id, true)
+                    demoUser = found.copy(isFollowing = true)
+                    legacy.edit().remove(title).apply()
+                }
+                localFollowed = demoUser?.isFollowing == true
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled
-        } catch (failure: Exception) { userError = failure.message ?: "资料加载失败"
+        } catch (_: Exception) {
+            // 演示资料检索异常时保持本地观看与互动可用，不在进入房间时打断体验
         } finally { userLoading = false }
     }
     var demoGifts by remember { mutableStateOf(demoGiftCatalog) }
@@ -175,7 +195,7 @@ internal fun QumiSampleLiveViewer(initialIndex: Int, userId: Long, token: String
     var cohostQueued by remember { mutableStateOf(false) }
     var queueProgress by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) {
-        runCatching { LivePlatformApi().giftCatalog() }.onSuccess { if (it.isNotEmpty()) demoGifts = it }
+        runCatching { LivePlatformApi().giftCatalog() }.onSuccess { demoGifts = mergeDemoGiftCatalog(it) }
     }
     LaunchedEffect(pager.currentPage) {
         panel = null
@@ -190,20 +210,24 @@ internal fun QumiSampleLiveViewer(initialIndex: Int, userId: Long, token: String
             DemoLiveRoom(liveRooms[index], userId = userId, active = pager.currentPage == index,
                 preview = !entered, onEnter = { entered = true }, onClose = onBack, onOpenVideo = onOpenVideo,
                 onParticipant = { participant -> scope.launch {
-                    try { val spec = demoProfiles[participant]
-                        participantUser = LivePlatformApi().searchUsers(token, spec.publicId.toString()).firstOrNull { it.publicId == spec.publicId }
-                            ?: error("资料暂不可用")
+                    val spec = demoProfiles[participant]
+                    try {
+                        val found = LivePlatformApi().searchUsers(token, spec.publicId.toString())
+                            .firstOrNull { it.publicId == spec.publicId }
+                        if (found != null) participantUser = found else participantFallback = spec
                     } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                    catch (_: Exception) { userError = "资料暂不可用，请重试" }
+                    catch (_: Exception) { participantFallback = spec }
                 } },
-                followed = demoUser?.isFollowing == true, followBusy = followBusy || userLoading,
+                followed = demoUser?.isFollowing ?: localFollowed, followBusy = followBusy,
                 onFollow = {
                     val target = demoUser
-                    if (target == null) { userError = "资料尚未加载，请重试" }
-                    else if (!followBusy) scope.launch {
+                    if (target == null) {
+                        toggleLocalFollow()
+                    } else if (!followBusy) scope.launch {
                         followBusy = true
                         try { LivePlatformApi().setFollowing(token, target.id, !target.isFollowing)
                             demoUser = target.copy(isFollowing = !target.isFollowing)
+                            localFollowed = demoUser?.isFollowing == true
                             followNotice = if (target.isFollowing) "已取消关注" else "已关注"
                         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled
                         } catch (failure: Exception) { userError = failure.message ?: "关注失败，请重试"
@@ -214,8 +238,11 @@ internal fun QumiSampleLiveViewer(initialIndex: Int, userId: Long, token: String
                 onPanel = {
                     when (it) {
                         "profile" -> profileOpen = true
-                        "message" -> demoUser?.let { user -> onMessage(user.id.toString(), user.username) }
-                            ?: run { userError = "资料尚未加载，请重试" }
+                        "message" -> {
+                            val spec = demoProfiles[pager.currentPage % demoProfiles.size]
+                            demoUser?.let { user -> onMessage(user.id.toString(), user.username) }
+                                ?: onMessage("demo_${spec.publicId}", spec.name)
+                        }
                         else -> panel = it
                     }
                 })
@@ -247,18 +274,47 @@ internal fun QumiSampleLiveViewer(initialIndex: Int, userId: Long, token: String
         }
         participantUser?.let { target -> DirectChatProfile(token, target.id, userId, target.username,
             onBack = { participantUser = null }, onMessage = onMessage) }
-        userError?.let { message -> AlertDialog(onDismissRequest = { userError = null }, title = { Text("温馨提示") },
-            text = { Text(message) }, confirmButton = { TextButton(onClick = { userError = null; profileRefresh++ }) { Text("重试") } },
-            dismissButton = { TextButton(onClick = { userError = null }) { Text("关闭") } }) }
-        if (profileOpen) Dialog(onDismissRequest = { profileOpen = false; profileRefresh++ },
+        participantFallback?.let { spec ->
+            Dialog(onDismissRequest = { participantFallback = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+                DemoHostProfileScreen(
+                    profile = spec,
+                    onMessage = { participantFallback = null; onMessage("demo_${spec.publicId}", spec.name) },
+                    onBack = { participantFallback = null },
+                )
+            }
+        }
+        userError?.let { message ->
+            QumiDialog(
+                title = "温馨提示",
+                message = message,
+                confirmLabel = "重试",
+                dismissLabel = "关闭",
+                onDismiss = { userError = null },
+                onConfirm = {
+                    userError = null
+                    profileRefresh++
+                }
+            )
+        }
+        if (profileOpen) Dialog(onDismissRequest = { profileOpen = false },
             properties = DialogProperties(usePlatformDefaultWidth = false)) {
             val target = demoUser
-            if (target != null) QumiPublicProfileScreen(token, target.id, userId, target.username,
-                onBack = { profileOpen = false; profileRefresh++ },
-                onMessage = onMessage, onBlock = { userError = "演示账号用于流程走查" })
-            else Box(Modifier.fillMaxSize().background(Color(0xFFF5F0FD)), contentAlignment = Alignment.Center) {
-                TextButton(onClick = { profileOpen = false }, modifier = Modifier.align(Alignment.TopStart).padding(12.dp)) { Text("返回") }
-                if (userLoading) CircularProgressIndicator() else TextButton(onClick = { profileRefresh++ }) { Text("资料加载失败 · 重试") }
+            val spec = demoProfiles[pager.currentPage % demoProfiles.size]
+            when {
+                target != null -> QumiPublicProfileScreen(token, target.id, userId, target.username,
+                    onBack = { profileOpen = false; profileRefresh++ },
+                    onMessage = onMessage, onBlock = { userError = "演示账号用于流程走查" })
+                userLoading -> Box(Modifier.fillMaxSize().background(Color(0xFFF5F0FD)), contentAlignment = Alignment.Center) {
+                    TextButton(onClick = { profileOpen = false }, modifier = Modifier.align(Alignment.TopStart).padding(12.dp)) { Text("返回") }
+                    CircularProgressIndicator()
+                }
+                else -> DemoHostProfileScreen(
+                    profile = spec,
+                    followed = localFollowed,
+                    onToggleFollow = ::toggleLocalFollow,
+                    onMessage = { profileOpen = false; onMessage("demo_${spec.publicId}", spec.name) },
+                    onBack = { profileOpen = false },
+                )
             }
         }
         QumiActionNotice(followNotice) { followNotice = null }
@@ -266,60 +322,10 @@ internal fun QumiSampleLiveViewer(initialIndex: Int, userId: Long, token: String
 }
 
 @Composable
-internal fun QumiPremiumGiftEffect(gift: Gift, nonce: Int) {
-    val premium = gift.coinPrice >= 500
-    val scale = remember { Animatable(.45f) }
-    val opacity = remember { Animatable(0f) }
-    val burst = remember { Animatable(0f) }
-    LaunchedEffect(nonce) {
-        scale.snapTo(.45f)
-        opacity.snapTo(0f)
-        burst.snapTo(0f)
-        launch { opacity.animateTo(1f, tween(220)) }
-        if (premium) launch { burst.animateTo(1f, tween(1_250)) }
-        scale.animateTo(1.12f, tween(380))
-        scale.animateTo(1f, tween(160))
-        delay(if (premium) 1_550 else 1_150)
-        opacity.animateTo(0f, tween(400))
-    }
-    Box(Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center) {
-        if (premium) Canvas(Modifier.fillMaxSize()) {
-            val radius = (100 + 130 * burst.value).dp.toPx()
-            val fade = (1f - burst.value).coerceIn(0f, 1f) * opacity.value
-            drawCircle(Color(0xFFFFE3A2), radius, center, alpha = fade * .58f,
-                style = Stroke(width = 3.dp.toPx()))
-            repeat(12) { index ->
-                val angle = index * PI / 6
-                val start = Offset(center.x + (radius - 16.dp.toPx()) * cos(angle).toFloat(),
-                    center.y + (radius - 16.dp.toPx()) * sin(angle).toFloat())
-                val end = Offset(center.x + (radius + 16.dp.toPx()) * cos(angle).toFloat(),
-                    center.y + (radius + 16.dp.toPx()) * sin(angle).toFloat())
-                drawLine(Color(0xFFFFE3A2), start, end, strokeWidth = 3.dp.toPx(), alpha = fade)
-            }
-        }
-        Column(Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value; alpha = opacity.value },
-            horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.size(245.dp), contentAlignment = Alignment.Center) {
-                GiftArtwork(gift, Modifier.size(if (premium) 208.dp else 185.dp), gift.name)
-                listOf(
-                    Triple((-108).dp, (-76).dp, 23.dp), Triple(100.dp, (-85).dp, 28.dp),
-                    Triple((-117).dp, 58.dp, 18.dp), Triple(110.dp, 69.dp, 21.dp),
-                    Triple((-18).dp, (-113).dp, 18.dp), Triple(39.dp, 112.dp, 16.dp),
-                ).forEach { (x, y, size) ->
-                    Icon(Icons.Rounded.Star, null, Modifier.offset(x, y).size(size),
-                        tint = Color(0xFFFFD66E))
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun DemoLiveRoom(room: DemoRoom, userId: Long, active: Boolean, giftSendCount: Int,
     giftSentName: String, followed: Boolean, followBusy: Boolean, onFollow: () -> Unit, onPanel: (String) -> Unit,
     preview: Boolean, onEnter: () -> Unit, onClose: () -> Unit, onOpenVideo: () -> Unit, onParticipant: (Int) -> Unit) {
-    val controlsBottom = 51.dp
+    val controlsBottom = 10.dp
     val context = LocalContext.current
     var likes by remember(room.title) { mutableIntStateOf(126) }
     var liked by remember(room.title) { mutableStateOf(false) }
@@ -407,9 +413,10 @@ private fun DemoLiveRoom(room: DemoRoom, userId: Long, active: Boolean, giftSend
             onProfile = { onPanel("profile") }, onFollow = onFollow, onRank = { onPanel("rank") },
             onViewers = { onPanel("viewers") }, onClose = onClose, onAnnouncement = { onPanel("announcement") },
             modifier = Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(12.dp))
+        // 随底部控制栏同步下移至导航栏上方安全区，避免直播公屏悬浮过高留出大块空白
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth(.78f)
             .navigationBarsPadding()
-            .padding(start = 16.dp, bottom = controlsBottom + 71.dp),
+            .padding(start = 16.dp, bottom = controlsBottom + 56.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (entryNotice) LiveEntryNotice(LIVE_ENTRY_NOTICE + "\n房间公告：" + room.welcome)
             messages.forEach { (name, content) ->
@@ -422,7 +429,7 @@ private fun DemoLiveRoom(room: DemoRoom, userId: Long, active: Boolean, giftSend
                 }
             }
         }
-        Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+        if (!showCommentComposer) Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
             .navigationBarsPadding()
             .padding(start = 16.dp, end = 13.dp, bottom = controlsBottom),
             verticalAlignment = Alignment.CenterVertically,
@@ -438,7 +445,18 @@ private fun DemoLiveRoom(room: DemoRoom, userId: Long, active: Boolean, giftSend
             }
             DemoAction(Icons.Rounded.Email, "私信主播") { onPanel("message") }
             DemoAction(Icons.Rounded.Mic, "申请连麦") { onPanel("cohost") }
-            DemoAction(Icons.Rounded.CardGiftcard, "送礼") { onPanel("gift") }
+            // 使用高精 3D 礼物盒图标替代扁平矢量礼盒
+            IconButton(
+                onClick = { onPanel("gift") },
+                modifier = Modifier.size(43.dp).clip(CircleShape).background(Color.Black.copy(alpha = .48f)),
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.qumi_chat_gift),
+                    contentDescription = "送礼",
+                    modifier = Modifier.size(27.dp),
+                    contentScale = ContentScale.Fit,
+                )
+            }
             Column(Modifier.size(43.dp).clip(CircleShape)
                 .background(Color.Black.copy(alpha = .48f))
                 .clickable {
@@ -450,7 +468,7 @@ private fun DemoLiveRoom(room: DemoRoom, userId: Long, active: Boolean, giftSend
                 verticalArrangement = Arrangement.Center) {
                 Icon(Icons.Rounded.Favorite, contentDescription = "点赞", tint = if (liked) Color(0xFFFF4266) else Color.White,
                     modifier = Modifier.size(19.dp))
-                Text("$likes", color = Color.White, fontSize = 9.sp, lineHeight = 10.sp)
+                Text("$likes", color = Color.White, fontSize = 11.sp, lineHeight = 12.sp)
             }
         }
         likeBursts.forEach { burst ->
@@ -458,9 +476,16 @@ private fun DemoLiveRoom(room: DemoRoom, userId: Long, active: Boolean, giftSend
                 DemoLikeHeartBurst(burst) { likeBursts.remove(burst) }
             }
         }
+        // 将评论输入浮层放在直播间根 Box 内部，复用当前宿主窗口与软键盘内边距
+        if (showCommentComposer) {
+            DemoCommentComposer(
+                draft = draft,
+                onDraft = { draft = it.take(100) },
+                onSend = { send() },
+                onDismiss = { showCommentComposer = false },
+            )
+        }
     }
-    if (showCommentComposer) DemoCommentComposer(draft, { draft = it.take(100) },
-        onSend = { send() }, onDismiss = { showCommentComposer = false })
 }
 
 @Composable
@@ -507,36 +532,74 @@ private fun DemoLikeHeartBurst(burst: DemoLikeBurst, onFinished: () -> Unit) {
 private fun DemoCommentComposer(draft: String, onDraft: (String) -> Unit,
     onSend: () -> Unit, onDismiss: () -> Unit) {
     val focusRequester = remember { FocusRequester() }
-    Dialog(onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = true)) {
-        val view = LocalView.current
-        SideEffect {
-            (view.parent as? DialogWindowProvider)?.window?.apply {
-                setGravity(Gravity.BOTTOM)
-                setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-            }
-        }
-        LaunchedEffect(Unit) { focusRequester.requestFocus() }
-        Row(Modifier.fillMaxWidth().background(LiveStyle.sheetSurface)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+    val keyboardController = LocalSoftwareKeyboardController.current
+    BackHandler(onBack = onDismiss)
+    // 等待当前窗口完成首帧排版后再请求焦点并拉起输入法，避免独立弹窗切换窗口导致软键盘瞬间收起
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        runCatching { focusRequester.requestFocus() }
+        keyboardController?.show()
+    }
+    val barShape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
+    Box(
+        Modifier.fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.36f))
+            // 拦截背板点击关闭输入栏，并消费纵向拖拽手势避免底层 VerticalPager 误切直播间
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss,
+            )
+            .draggable(state = rememberDraggableState { }, orientation = Orientation.Vertical)
+            .imePadding()
+            .navigationBarsPadding(),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Row(
+            Modifier.fillMaxWidth()
+                .clip(barShape)
+                .background(QumiLivePalette.headerBrush)
+                .border(0.7.dp, QumiLivePalette.sheetBorder, barShape)
+                // 吞掉底栏非控件区域点击，防止误触关闭输入栏
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                )
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.weight(1f).height(42.dp).clip(CircleShape)
-                .background(Color(0xFFF2F1F6)).padding(horizontal = 15.dp),
-                contentAlignment = Alignment.CenterStart) {
-                if (draft.isEmpty()) Text("说点什么...", color = Color(0xFF9995A5), fontSize = 14.sp)
-                BasicTextField(draft, onValueChange = onDraft,
-                    modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
-                    singleLine = true,
-                    textStyle = androidx.compose.ui.text.TextStyle(color = Color(0xFF292335), fontSize = 14.sp),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { onSend() }))
-            }
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            BasicTextField(
+                value = draft,
+                onValueChange = onDraft,
+                modifier = Modifier.weight(1f).height(42.dp).focusRequester(focusRequester),
+                singleLine = true,
+                textStyle = androidx.compose.ui.text.TextStyle(color = QumiLivePalette.ink, fontSize = 14.sp),
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(QumiLivePalette.accent),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { onSend() }),
+                decorationBox = { innerTextField ->
+                    Box(
+                        Modifier.fillMaxSize()
+                            .clip(CircleShape)
+                            .background(Color(0xFF2C2D3E))
+                            .border(0.8.dp, QumiLivePalette.accent.copy(alpha = 0.55f), CircleShape)
+                            .padding(horizontal = 15.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (draft.isEmpty()) Text("说点什么...", color = Color(0xFF8C89A3), fontSize = 14.sp)
+                        innerTextField()
+                    }
+                },
+            )
             Text("发送", Modifier.clip(CircleShape)
-                .background(if (draft.isNotBlank()) demoPurple else Color(0xFFD8D4DF))
+                .background(if (draft.isNotBlank()) demoPurple else Color(0xFF3E3F54))
                 .clickable(enabled = draft.isNotBlank(), onClick = onSend)
                 .padding(horizontal = 16.dp, vertical = 10.dp),
-                color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                color = if (draft.isNotBlank()) Color.White else Color(0xFF8C89A3),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold)
         }
     }
 }

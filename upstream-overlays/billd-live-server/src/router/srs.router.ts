@@ -60,10 +60,18 @@ router.get('/authorize', async ctx => {
   if (!match) throw new CustomError('媒体路径无效',403,403);
   const auth=await authJwt(ctx);
   if (auth.code!==200 || !auth.userInfo?.id) throw new CustomError(auth.message,auth.code,auth.code);
-  const authority=await mediaAuthority(match[1]);
-  if (!authority.open) throw new CustomError('直播已结束',403,403);
-  try { await requireMediaAccess(String(auth.userInfo.id),match[1]); }
-  catch (error) { if (error instanceof CustomError && error.statusCode===402) throw new CustomError('试看已结束',403,403); throw error; }
+  // 并行校验房间开播状态与观众试看/解锁权限，将每次分片鉴权的内部往返耗时减半
+  const [authorityResult, accessResult] = await Promise.allSettled([
+    mediaAuthority(match[1]),
+    requireMediaAccess(String(auth.userInfo.id), match[1]),
+  ]);
+  if (authorityResult.status === 'rejected') throw authorityResult.reason;
+  if (!authorityResult.value.open) throw new CustomError('直播已结束',403,403);
+  if (accessResult.status === 'rejected') {
+    const error = accessResult.reason;
+    if (error instanceof CustomError && error.statusCode===402) throw new CustomError('试看已结束',403,403);
+    throw error;
+  }
   ctx.status=204;
 });
 

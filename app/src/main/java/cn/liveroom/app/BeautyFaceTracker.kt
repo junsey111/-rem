@@ -39,7 +39,8 @@ internal class BeautyFaceTracker(context: Context, initial: CameraBeautySettings
     @Synchronized fun wantsFrame(): Boolean {
         if (closed || !(settings.needsFace || settings.needsBody) || busy.get()) return false
         val now = SystemClock.uptimeMillis()
-        if (now - requestedAt < if (settings.highPerformance) 240L else 120L) return false
+        // 放宽关键点采样周期，减少推流 GL 线程 glReadPixels 同步停顿，保持推流帧率稳定
+        if (now - requestedAt < if (settings.highPerformance) 320L else 180L) return false
         requestedAt = now
         return true
     }

@@ -63,6 +63,8 @@ func New(addr string, db *sql.DB, redisClient *redis.Client, jwtSecret, paymentS
 	mux.HandleFunc("/v1/internal/users", s.requireInternalKey(s.wrap("internal_user_sync", s.handleInternalUserSync)))
 	mux.HandleFunc("/v1/internal/dm-call-settle", s.requireInternalKey(s.wrap("dm_call_settle", s.handleInternalDmCallSettle)))
 	mux.HandleFunc("/v1/internal/lives", s.requireInternalKey(s.wrap("internal_live_sync", s.handleInternalLiveSync)))
+	mux.HandleFunc("/v1/internal/lives/open", s.requireInternalKey(s.wrap("internal_live_open", s.handleInternalLiveOpen)))
+	mux.HandleFunc("/v1/internal/lives/", s.requireInternalKey(s.wrap("internal_live_close", s.handleInternalLiveClose)))
 	mux.HandleFunc("/v1/internal/matches", s.requireInternalKey(s.wrap("internal_match_sync", s.handleInternalMatchSync)))
 	mux.HandleFunc("/v1/internal/media-access", s.requireInternalKey(s.wrap("internal_media_access", s.handleMediaAccess)))
 	mux.HandleFunc("/v1/internal/media-rooms/", s.requireInternalKey(s.wrap("internal_media_room", s.handleMediaRoom)))
@@ -691,13 +693,80 @@ func (s *Server) handleInternalLiveSync(w http.ResponseWriter, r *http.Request) 
 		httpx.WriteError(w, http.StatusForbidden, "LIVE_PROFILE_REQUIRED", "complete your real profile and check live permissions before starting")
 		return
 	}
-	_, err = s.db.ExecContext(r.Context(), `
-		INSERT INTO live_sessions (live_session_id, creator_id, campaign_id, status, started_at, closed_at)
-		VALUES (?, ?, ?, 'OPEN', UTC_TIMESTAMP(6), NULL)
-		ON DUPLICATE KEY UPDATE creator_id=VALUES(creator_id), campaign_id=VALUES(campaign_id), status='OPEN', closed_at=NULL
-	`, req.LiveSessionID, req.CreatorID, req.CampaignID)
+
+	// Serialize starts per creator. The lock row is deliberately separate from
+	// the live session so the first start can lock even when no session exists.
+	tx, err := s.db.BeginTx(r.Context(), &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err = tx.ExecContext(r.Context(), `
+		INSERT INTO live_match_creator_locks (creator_id) VALUES (?)
+		ON DUPLICATE KEY UPDATE creator_id=VALUES(creator_id)
+	`, req.CreatorID); err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
+		return
+	}
+	openRows, err := tx.QueryContext(r.Context(), `
+		SELECT live_session_id FROM live_sessions
+		WHERE creator_id=? AND status='OPEN'
+		ORDER BY started_at DESC, live_session_id DESC
+		FOR UPDATE
+	`, req.CreatorID)
+	if err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
+		return
+	}
+	for openRows.Next() {
+		var openID uint64
+		if err = openRows.Scan(&openID); err != nil {
+			_ = openRows.Close()
+			httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
+			return
+		}
+		if openID != req.LiveSessionID {
+			_ = openRows.Close()
+			httpx.WriteError(w, http.StatusConflict, "LIVE_ALREADY_OPEN", "creator already has an open live session")
+			return
+		}
+	}
+	if err = openRows.Err(); err != nil {
+		_ = openRows.Close()
+		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
+		return
+	}
+	_ = openRows.Close()
+
+	var existingCreator uint64
+	var existingStatus string
+	err = tx.QueryRowContext(r.Context(), `
+		SELECT creator_id, status FROM live_sessions WHERE live_session_id=? FOR UPDATE
+	`, req.LiveSessionID).Scan(&existingCreator, &existingStatus)
+	switch {
+	case err == nil && existingCreator != req.CreatorID:
+		httpx.WriteError(w, http.StatusConflict, "LIVE_SESSION_ID_CONFLICT", "live session id is already owned by another creator")
+		return
+	case err == nil && existingStatus == "CLOSED":
+		httpx.WriteError(w, http.StatusConflict, "LIVE_SESSION_CLOSED", "live session is already closed")
+		return
+	case err != nil && err != sql.ErrNoRows:
+		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
+		return
+	case err == sql.ErrNoRows:
+		_, err = tx.ExecContext(r.Context(), `
+			INSERT INTO live_sessions (live_session_id, creator_id, campaign_id, status, started_at, closed_at)
+			VALUES (?, ?, ?, 'OPEN', UTC_TIMESTAMP(6), NULL)
+		`, req.LiveSessionID, req.CreatorID, req.CampaignID)
+	case err == nil:
+		_, err = tx.ExecContext(r.Context(), `
+			UPDATE live_sessions SET campaign_id=?, status='OPEN', closed_at=NULL
+			WHERE live_session_id=?
+		`, req.CampaignID, req.LiveSessionID)
+	}
 	if err == nil && req.MatchID != nil {
-		_, err = s.db.ExecContext(r.Context(), `
+		_, err = tx.ExecContext(r.Context(), `
 		INSERT INTO live_matches (match_id, live_session_id, creator_id, mode, specific_gift_id, status)
 		SELECT ?, ?, creator_id, ?, ?, 'OPEN' FROM live_sessions WHERE live_session_id=?
 		ON DUPLICATE KEY UPDATE live_session_id=VALUES(live_session_id), creator_id=VALUES(creator_id), mode=VALUES(mode), specific_gift_id=VALUES(specific_gift_id), status='OPEN'
@@ -707,7 +776,98 @@ func (s *Server) handleInternalLiveSync(w http.ResponseWriter, r *http.Request) 
 		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
 		return
 	}
+	if err = tx.Commit(); err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
+		return
+	}
 	httpx.WriteJSON(w, http.StatusCreated, map[string]any{"live_session_id": req.LiveSessionID, "match_id": req.MatchID})
+}
+
+// handleInternalLiveOpen lists every durable OPEN session so the media gateway
+// can close sessions whose local socket directory disappeared after a crash.
+func (s *Server) handleInternalLiveOpen(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		httpx.WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "only GET is allowed")
+		return
+	}
+	rows, err := s.db.QueryContext(r.Context(), `
+		SELECT live_session_id, creator_id, started_at
+		FROM live_sessions
+		WHERE status='OPEN'
+		ORDER BY started_at ASC, live_session_id ASC
+	`)
+	if err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
+		return
+	}
+	defer rows.Close()
+	items := make([]struct {
+		LiveSessionID uint64    `json:"live_session_id,string"`
+		CreatorID     uint64    `json:"creator_id,string"`
+		StartedAt     time.Time `json:"started_at"`
+	}, 0)
+	for rows.Next() {
+		var item struct {
+			LiveSessionID uint64
+			CreatorID     uint64
+			StartedAt     time.Time
+		}
+		if err := rows.Scan(&item.LiveSessionID, &item.CreatorID, &item.StartedAt); err != nil {
+			httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
+			return
+		}
+		items = append(items, struct {
+			LiveSessionID uint64    `json:"live_session_id,string"`
+			CreatorID     uint64    `json:"creator_id,string"`
+			StartedAt     time.Time `json:"started_at"`
+		}{item.LiveSessionID, item.CreatorID, item.StartedAt})
+	}
+	if err := rows.Err(); err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"lives": items})
+}
+
+// handleInternalLiveClose is used by media reconciliation after a host process
+// disappears. It deliberately has no operator audit because no human action
+// occurred; the durable session close is still performed by the same service.
+func (s *Server) handleInternalLiveClose(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		httpx.WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "only POST is allowed")
+		return
+	}
+	path := strings.TrimPrefix(r.URL.Path, "/v1/internal/lives/")
+	if !strings.HasSuffix(path, "/close") {
+		httpx.WriteError(w, http.StatusNotFound, "NOT_FOUND", "route not found")
+		return
+	}
+	id, err := strconv.ParseUint(strings.TrimSuffix(path, "/close"), 10, 64)
+	if err != nil || id == 0 {
+		httpx.WriteError(w, http.StatusBadRequest, "BAD_PATH", "invalid live session id")
+		return
+	}
+	var body struct {
+		Reason string `json:"reason"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body)
+	}
+	if strings.TrimSpace(body.Reason) == "" {
+		body.Reason = "媒体连接已断开"
+	}
+	if len([]rune(body.Reason)) > 200 {
+		body.Reason = string([]rune(body.Reason)[:200])
+	}
+	if appErr := s.svc.CloseLiveSession(r.Context(), id); appErr != nil {
+		httpx.WriteError(w, appErr.HTTPStatus, appErr.Code, appErr.Message)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{
+		"live_session_id": id,
+		"status":          "CLOSED",
+		"reason":          body.Reason,
+	})
 }
 
 func (s *Server) handleInternalMatchSync(w http.ResponseWriter, r *http.Request) {

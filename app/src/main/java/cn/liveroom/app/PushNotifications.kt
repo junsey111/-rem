@@ -86,7 +86,11 @@ object PushRegistration {
 class LiveFirebaseMessagingService : FirebaseMessagingService() {
     override fun onNewToken(token: String) {
         PushRegistration.remember(this, token)
-        val authToken = getSharedPreferences("live_session", Context.MODE_PRIVATE).getString("token", null)
+        val prefs = getSharedPreferences("live_session", Context.MODE_PRIVATE)
+        // 仅当本地会话与当前后端地址一致时才使用该 JWT 上报推送令牌
+        val authToken = if (prefs.getString("api_url", null) == BuildConfig.BILLD_API_URL) {
+            prefs.getString("token", null)
+        } else null
         if (!authToken.isNullOrBlank()) runBlocking {
             PushRegistration.registerToken(this@LiveFirebaseMessagingService, authToken, LivePlatformApi(), token)
         }

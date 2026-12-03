@@ -3,7 +3,7 @@ import { Server, Socket } from 'socket.io';
 import { PROJECT_ENV, PROJECT_ENV_ENUM } from '@/constant';
 import { REVENUE_API_URL } from '@/config/secret';
 import { authJwt } from '@/app/auth/authJwt';
-import { mediaSessionHash } from '@/service/media-authority';
+import { closeLiveSessionForHost, mediaSessionHash } from '@/service/media-authority';
 import { RequestRateLimiter } from '@/app/request-rate';
 import { giftEvents } from '@/service/gift-broadcast';
 import { persistChat, chatEvents } from '@/service/room-chat';
@@ -166,6 +166,7 @@ export const connectWebSocket = (server) => {
                 token,
               });
               socket.data.mediaSessionHash = mediaSessionHash(token || '');
+              socket.data.liveSessionToken = token;
               // Disconnect may occur while the database transaction is committing.
               if (!socket.connected) {
                 await DBController.deleteLiveRoom(socket.id);
@@ -221,7 +222,11 @@ export const connectWebSocket = (server) => {
     socket.on(WsMsgTypeEnum.leave, () =>
       enqueue(async () => {
         try {
+          const owned = await DBController.searchLiveRoomBySocketId(socket.id);
           await DBController.deleteLiveRoom(socket.id);
+          for (const row of owned.rows) {
+            await closeLiveSessionForHost(String(row.get('roomId')), socket.data.liveSessionToken || '').catch(() => undefined);
+          }
           roomPresence.leave(socket.id);
           for (const room of socket.rooms)
             if (room !== socket.id) await socket.leave(room);
@@ -350,7 +355,11 @@ export const connectWebSocket = (server) => {
       enqueue(async () => {
         roomPresence.leave(socket.id);
         try {
+          const owned = await DBController.searchLiveRoomBySocketId(socket.id);
           await DBController.deleteLiveRoom(socket.id);
+          for (const row of owned.rows) {
+            await closeLiveSessionForHost(String(row.get('roomId')), socket.data.liveSessionToken || '').catch(() => undefined);
+          }
           io.emit(WsMsgTypeEnum.liveUser, await getAllLiveUser(io));
           io.emit(WsMsgTypeEnum.leaved, { socketId: socket.id });
         } catch {

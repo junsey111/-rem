@@ -12,12 +12,14 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -47,9 +49,11 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.ChildCare
 import androidx.compose.material.icons.rounded.Collections
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Face
+import androidx.compose.material.icons.rounded.Female
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Forum
@@ -58,6 +62,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LocalActivity
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Logout
+import androidx.compose.material.icons.rounded.Male
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Mood
@@ -79,7 +84,6 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Store
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Videocam
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -139,7 +143,7 @@ import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-internal enum class QumiAccountPage { MINE, PROFILE, PROFILE_EDIT, PUBLIC_PROFILE, BALANCE, WALLET, BILLS, SETTINGS, ABOUT, REFERRAL, POSTS, LIKES, FAVORITES, COSTUME, YOUTH, LEVEL, TASKS, GUARD, HOST, IDENTITY, CONTACTS, VISITORS, INTERACTIONS, EVENTS, ANNOUNCEMENT_DETAIL, NOTIFICATIONS, GUILD, NOBLE, FRIENDS, BEAUTY, BLACKLIST, HELP, QUALIFICATION, SEARCH, SECRETARY_CHAT, SECRETARY_SETTINGS, SECRETARY_PROFILE, DEMO_CHAT }
+internal enum class QumiAccountPage { MINE, PROFILE, PROFILE_EDIT, PUBLIC_PROFILE, BALANCE, WALLET, BILLS, SETTINGS, ABOUT, REFERRAL, POSTS, LIKES, FAVORITES, COSTUME, YOUTH, LEVEL, TASKS, GUARD, HOST, SERVICES, IDENTITY, CONTACTS, VISITORS, INTERACTIONS, EVENTS, ANNOUNCEMENT_DETAIL, NOTIFICATIONS, GUILD, NOBLE, FRIENDS, BEAUTY, BLACKLIST, HELP, QUALIFICATION, SEARCH, SECRETARY_CHAT, SECRETARY_SETTINGS, SECRETARY_PROFILE, DEMO_CHAT, PASSWORD }
 
 private val QumiPage = LiveStyle.canvas
 private val QumiText = LiveStyle.ink
@@ -176,6 +180,8 @@ internal fun QumiMineScreen(
     onNoble: () -> Unit,
 ) {
     val context = LocalContext.current
+    val metrics = rememberQumiLayoutMetrics()
+    var copiedNotice by remember { mutableStateOf<String?>(null) }
     var displayQr by remember { mutableStateOf<DisplayQrKind?>(null) }
     val walletSnapshot = remember(session.id) { context.getSharedPreferences("mine_wallet_${session.id}", android.content.Context.MODE_PRIVATE) }
     var creatorStatus by remember(session.token) { mutableStateOf(walletSnapshot.getString("status", null)) }
@@ -220,116 +226,176 @@ internal fun QumiMineScreen(
     }
 
     displayQr?.let { kind -> DisplayQrDialog(kind, onDismiss = { displayQr = null }) }
-    if (showWalletNotice) AlertDialog(
-        onDismissRequest = { showWalletNotice = false },
-        containerColor = LiveStyle.dialogSurface,
-        titleContentColor = QumiText,
-        textContentColor = QumiSubtle,
-        title = { Text(if (creatorLoading || creatorError != null) "钱包暂不可用" else "请先认证为主播") },
-        text = { Text(when {
-            creatorLoading -> "正在读取主播认证状态，请稍后再试。"
-            creatorError != null -> creatorError ?: "认证状态暂时无法读取"
-            creatorStatus == "PENDING" -> "主播认证正在审核，通过后即可查看钱包。"
-            creatorStatus == "REJECTED" -> "主播认证未通过，请重新提交认证信息。"
-            else -> "认证为主播并通过审核后，即可查看钱包和申请提现。"
-        }) },
-        confirmButton = {
-            if (!creatorLoading && creatorError == null) TextButton(onClick = { showWalletNotice = false; onIdentity() },
-                colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFF7044D8))) {
-                Text(if (creatorStatus == "PENDING") "查看审核进度" else "去认证")
-            } else TextButton(onClick = { showWalletNotice = false },
-                colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFF7044D8))) { Text("知道了") }
-        },
-        dismissButton = { if (!creatorLoading && creatorError == null) TextButton(onClick = { showWalletNotice = false },
-            colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFF7044D8))) { Text("取消") } },
-    )
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().background(Color(0xFFF5F4FA)),
-        contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 0.dp, bottom = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(7.dp),
-    ) {
-        item {
-            Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color(0xFFF2F0FF), Color(0xFFF7F6FC)))).padding(top = 10.dp, bottom = 7.dp)) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                    QumiUserAvatar(session.avatar, session.username, Modifier.size(64.dp))
-                    Column(Modifier.weight(1f).padding(start = 11.dp), verticalArrangement = Arrangement.spacedBy((-5).dp)) {
-                        Text(session.username, color = QumiText, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            val genderSymbol = when (profile?.gender) { "MALE" -> "♂"; "FEMALE" -> "♀"; else -> null }
-                            genderSymbol?.let {
-                                Text(it, color = if (profile?.gender == "MALE") Color(0xFF4197F3) else Color(0xFFF278AC), fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            }
-                            Text(profile?.age?.let { "$it 岁" } ?: "年龄未填", Modifier.clip(CircleShape).background(Color(0xFF7871EE)).padding(horizontal = 6.dp), color = Color.White, fontSize = 9.sp, lineHeight = 11.sp, maxLines = 1)
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text("现场号：${session.publicId}", color = Color(0xFF999AA5), fontSize = 11.sp, maxLines = 1)
-                            Text("复制", Modifier.clip(CircleShape).background(Color(0xFFE9E9EE)).clickable {
-                                (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
-                                    .setPrimaryClip(ClipData.newPlainText("现场号", session.publicId.toString()))
-                            }.padding(horizontal = 5.dp, vertical = 1.dp), color = Color(0xFF9C9DA7), fontSize = 9.sp)
-                        }
-                    }
-                    Row(Modifier.clip(CircleShape).background(Color.White.copy(alpha = .82f)).clickable(onClick = onProfile).padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("个人主页", color = Color(0xFF92949F), fontSize = 11.sp)
-                        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Color(0xFF92949F), modifier = Modifier.size(14.dp))
-                    }
-                }
-                Row(Modifier.fillMaxWidth().padding(top = 9.dp, bottom = 2.dp), horizontalArrangement = Arrangement.SpaceAround) {
-                    listOf("关注", "粉丝").forEachIndexed { index, label ->
-                        Column(Modifier.weight(1f).clickable { onContacts(index) }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text((if (index == 0) relationCounts.first else relationCounts.second).toString(), color = Color.Black, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                            Text(label, color = QumiText, fontSize = 12.sp)
-                        }
-                    }
-                }
-            }
-        }
-        item {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 6.dp).height(46.dp).clip(RoundedCornerShape(8.dp))
-                    .background(Brush.horizontalGradient(listOf(Color(0xFF343438), Color(0xFF202024))))
-                    .clickable(onClick = onNoble).padding(horizontal = 11.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+    if (showWalletNotice) {
+        val canVerify = !creatorLoading && creatorError == null
+        QumiDialog(
+            title = if (!canVerify) "钱包暂不可用" else "请先认证为主播",
+            message = when {
+                creatorLoading -> "正在读取主播认证状态，请稍后再试。"
+                creatorError != null -> creatorError ?: "认证状态暂时无法读取"
+                creatorStatus == "PENDING" -> "主播认证正在审核，通过后即可查看钱包。"
+                creatorStatus == "REJECTED" -> "主播认证未通过，请重新提交认证信息。"
+                else -> "认证为主播并通过审核后，即可查看钱包和申请提现。"
+            },
+            confirmLabel = if (canVerify) {
+                if (creatorStatus == "PENDING") "查看审核进度" else "去认证"
+            } else "知道了",
+            dismissLabel = if (canVerify) "取消" else null,
+            onDismiss = { showWalletNotice = false },
+            onConfirm = if (canVerify) { { showWalletNotice = false; onIdentity() } } else null,
+        )
+    }
+    Box(Modifier.fillMaxSize().background(LiveStyle.canvas)) {
+        Box(Modifier.fillMaxWidth().height(210.dp).background(LiveStyle.headerAuroraBrush))
+        QumiResponsiveContainer(metrics.feedMaxWidth, modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = metrics.horizontalMargin, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Image(painterResource(R.drawable.qumi_mine_noble_badge), contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.size(30.dp))
-                    Text("荣耀贵族", color = Color(0xFFF4D5A9), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    Text("开通即享尊享特权", color = Color(0xFFE4E0D9), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                item {
+                    Column(Modifier.fillMaxWidth().qumiCard(LiveStyle.radiusLarge).padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            QumiUserAvatar(session.avatar, session.username,
+                                Modifier.size(52.dp).clip(CircleShape).qumiPressClickable(onClick = onProfile))
+                            Column(
+                                Modifier.weight(1f).padding(start = 10.dp, end = 8.dp)
+                                    .heightIn(min = 56.dp).clip(RoundedCornerShape(8.dp))
+                                    .qumiPressClickable(onClickLabel = "复制现场号") {
+                                        (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                                            .setPrimaryClip(ClipData.newPlainText("现场号", session.publicId.toString()))
+                                        copiedNotice = "已复制现场号"
+                                    },
+                                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                            ) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        session.username,
+                                        Modifier.weight(1f, fill = false),
+                                        color = QumiText,
+                                        fontSize = 18.sp,
+                                        lineHeight = 22.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val genderIcon = when (profile?.gender) { "MALE" -> Icons.Rounded.Male; "FEMALE" -> Icons.Rounded.Female; else -> null }
+                                    genderIcon?.let {
+                                        Icon(it, contentDescription = if (profile?.gender == "MALE") "男" else "女",
+                                            tint = if (profile?.gender == "MALE") Color(0xFF4197F3) else Color(0xFFF278AC), modifier = Modifier.size(14.dp))
+                                    }
+                                    profile?.age?.let { age ->
+                                        Text("$age 岁", color = LiveStyle.muted, fontSize = 10.sp, lineHeight = 14.sp,
+                                            maxLines = 1, softWrap = false)
+                                    }
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        "现场号：${session.publicId}",
+                                        color = LiveStyle.muted,
+                                        fontSize = 11.sp,
+                                        lineHeight = 16.sp,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "复制现场号",
+                                        tint = LiveStyle.muted, modifier = Modifier.size(13.dp))
+                                }
+                            }
+                            Row(Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(8.dp))
+                                .qumiPressClickable(onClick = onProfile).padding(start = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Text("个人主页", color = LiveStyle.muted, fontSize = 11.sp, lineHeight = 16.sp,
+                                    maxLines = 1, softWrap = false)
+                                Icon(Icons.Rounded.ChevronRight, contentDescription = null,
+                                    tint = LiveStyle.muted, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                        HorizontalDivider(Modifier.padding(vertical = 4.dp), thickness = .6.dp, color = LiveStyle.line)
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).qumiPressClickable { onContacts(0) },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            ) {
+                                Text(relationCounts.first.toString(), color = LiveStyle.ink, fontSize = 18.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                Text("关注", color = LiveStyle.muted, fontSize = 12.sp, lineHeight = 16.sp)
+                            }
+                            Box(Modifier.width(0.8.dp).height(24.dp).background(LiveStyle.line))
+                            Row(
+                                Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).qumiPressClickable { onContacts(1) },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            ) {
+                                Text(relationCounts.second.toString(), color = LiveStyle.ink, fontSize = 18.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                Text("粉丝", color = LiveStyle.muted, fontSize = 12.sp, lineHeight = 16.sp)
+                            }
+                        }
+                    }
                 }
-                Text("立即开通", Modifier.clip(CircleShape).background(Color(0xFFF5DBB9)).padding(horizontal = 12.dp, vertical = 5.dp), color = Color(0xFF6C533B), fontSize = 11.sp)
+                item {
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(LiveStyle.radiusLarge))
+                            .background(Brush.horizontalGradient(listOf(Color(0xFF34343B), Color(0xFF1F1F25))))
+                            .qumiPressClickable(onClick = onNoble)
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Image(painterResource(R.drawable.qumi_mine_noble_badge), contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.size(30.dp))
+                            Text("荣耀贵族", color = Color(0xFFF4D5A9), fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Text("开通即享尊享特权", color = Color(0xFFE4E0D9), fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Text(
+                            "立即开通",
+                            Modifier.clip(CircleShape).background(Color(0xFFF5DBB9)).padding(horizontal = 12.dp, vertical = 5.dp),
+                            color = Color(0xFF6C533B),
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        QumiBalanceCard("余额", wallet?.balance?.toString() ?: "暂不可用", Color(0xFFFFE9EC), Icons.Rounded.Savings, Color(0xFFE45C85), "明细", Modifier.weight(1f)) { onBalanceDetails() }
+                        QumiBalanceCard("钱包", if (creatorStatus == "APPROVED") creatorAmount ?: "暂不可用" else "-", Color(0xFFFFF9E7), Icons.Rounded.AccountBalanceWallet, Color(0xFFF2A738), "查看", Modifier.weight(1f)) {
+                            if (creatorStatus == "APPROVED") onWallet() else showWalletNotice = true
+                        }
+                    }
+                }
+                item {
+                    Row(Modifier.fillMaxWidth().qumiCard(LiveStyle.radiusLarge).padding(horizontal = 4.dp, vertical = 8.dp)) {
+                        QumiShortcut("主播后台", R.drawable.qumi_mine_shortcut_business, onBusiness, Modifier.weight(1f), "看收益")
+                        QumiShortcut("贵族中心", R.drawable.qumi_mine_shortcut_noble, onNoble, Modifier.weight(1f), "去开通")
+                        QumiShortcut("邀请好友", R.drawable.qumi_mine_shortcut_referral, onReferral, Modifier.weight(1f), "有奖励")
+                        QumiShortcut("我的等级", R.drawable.qumi_mine_shortcut_level, onLevel, Modifier.weight(1f))
+                    }
+                }
+                item {
+                    Column(Modifier.fillMaxWidth().qumiCard(LiveStyle.radiusLarge).padding(horizontal = 14.dp, vertical = 4.dp)) {
+                        MineMenuRow("我的发布", Icons.Rounded.Collections, onClick = onMyPosts)
+                        HorizontalDivider(thickness = .6.dp, color = LiveStyle.line)
+                        MineMenuRow("我的点赞", Icons.Rounded.Favorite, onClick = onMyLikes)
+                        HorizontalDivider(thickness = .6.dp, color = LiveStyle.line)
+                        MineMenuRow("我的收藏", Icons.Rounded.Star, iconSize = 22.dp, onClick = onMyFavorites)
+                        HorizontalDivider(thickness = .6.dp, color = LiveStyle.line)
+                        MineMenuRow("认证中心", Icons.Rounded.VerifiedUser, onClick = onIdentity)
+                        HorizontalDivider(thickness = .6.dp, color = LiveStyle.line)
+                        MineMenuRow("客服", Icons.Rounded.HeadsetMic) { displayQr = DisplayQrKind.SUPPORT }
+                        HorizontalDivider(thickness = .6.dp, color = LiveStyle.line)
+                        MineMenuRow("设置", Icons.Rounded.Settings, onClick = onSettings)
+                    }
+                }
             }
         }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                QumiBalanceCard("余额", wallet?.balance?.toString() ?: "暂不可用", Color(0xFFFFE9EC), Icons.Rounded.Savings, Color(0xFFE45C85), "明细", Modifier.weight(1f)) { onBalanceDetails() }
-                QumiBalanceCard("钱包", if (creatorStatus == "APPROVED") creatorAmount ?: "暂不可用" else "-", Color(0xFFFFF9E7), Icons.Rounded.AccountBalanceWallet, Color(0xFFF2A738), "查看", Modifier.weight(1f)) {
-                    if (creatorStatus == "APPROVED") onWallet() else showWalletNotice = true
-                }
-            }
-        }
-        item {
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Color.White).padding(vertical = 6.dp)) {
-                Row {
-                    QumiShortcut("主播后台", R.drawable.qumi_mine_shortcut_business, onBusiness, Modifier.weight(1f), "看收益")
-                    QumiShortcut("贵族中心", R.drawable.qumi_mine_shortcut_noble, onNoble, Modifier.weight(1f), "去开通")
-                    QumiShortcut("邀请好友", R.drawable.qumi_mine_shortcut_referral, onReferral, Modifier.weight(1f), "有奖励")
-                    QumiShortcut("我的等级", R.drawable.qumi_mine_shortcut_level, onLevel, Modifier.weight(1f))
-                }
-            }
-        }
-        item {
-            Surface(Modifier.fillMaxWidth(), color = Color.White, shape = RoundedCornerShape(8.dp)) {
-                Column(Modifier.padding(horizontal = 10.dp)) {
-                    MineMenuRow("我的发布", Icons.Rounded.Collections, onClick = onMyPosts)
-                    MineMenuRow("我的点赞", Icons.Rounded.Favorite, onClick = onMyLikes)
-                    MineMenuRow("我的收藏", Icons.Rounded.Star, iconSize = 22.dp, onClick = onMyFavorites)
-                    MineMenuRow("认证中心", Icons.Rounded.VerifiedUser, onClick = onIdentity)
-                    MineMenuRow("客服", Icons.Rounded.HeadsetMic) { displayQr = DisplayQrKind.SUPPORT }
-                    MineMenuRow("设置", Icons.Rounded.Settings, onClick = onSettings)
-                }
-            }
-        }
+        QumiActionNotice(copiedNotice) { copiedNotice = null }
     }
 }
 
@@ -696,105 +762,121 @@ internal fun QumiMessagesHomeScreen(
         runCatching { LivePlatformApi().platformContent("secretary").optJSONObject("value")?.optString("message") }
             .getOrNull()?.takeIf(String::isNotBlank)?.let { secretaryPreview = it }
     }
-    Box(Modifier.fillMaxSize().background(Color(0xFFE6E2FF))) {
-        Column(Modifier.fillMaxSize()) {
-            Row(
-                Modifier.fillMaxWidth().height(72.dp)
-                    .background(Brush.horizontalGradient(listOf(Color(0xFFE5DFFF), Color(0xFFD9E7FF))))
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("消息", color = Color.Black, fontSize = 25.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = onContacts, modifier = Modifier.size(40.dp)) {
-                    Box(Modifier.size(30.dp).clip(CircleShape).background(Color.White), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.PersonOutline, contentDescription = "联系人", tint = Color.Black, modifier = Modifier.size(19.dp))
-                    }
-                }
-            }
-            LazyColumn(
-                Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)).background(Color.White),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 7.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(0.dp),
-            ) {
-                item {
-                    QumiMessageRow(
-                        title = "系统公告", subtitle = announcementPreview, date = "",
-                        icon = Icons.Rounded.Campaign, iconColor = LiveStyle.teal, imageRes = R.drawable.qumi_message_announcement,
-                        onClick = onOpenAnnouncements,
-                    )
-                }
-                item {
-                    QumiMessageRow(
-                        title = "最近访客", subtitle = "暂无访客", icon = Icons.Rounded.Star,
-                        iconColor = Color(0xFFF0C94C), imageRes = R.drawable.qumi_message_visitors, onClick = onOpenVisitors,
-                    )
-                }
-                item {
-                    QumiMessageRow(
-                        title = "互动消息", subtitle = "赞、评论和回复", icon = Icons.Rounded.Forum,
-                        iconColor = Color(0xFF7044D8), badgeCount = interactionUnread, onClick = onOpenInteractions,
-                    )
-                }
-                item {
-                    Row(
-                        Modifier.fillMaxWidth().height(82.dp).clickable(onClick = onOpenSecretaryChat),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Image(
-                            painterResource(R.drawable.qumi_secretary_avatar), contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(44.dp).clip(CircleShape),
-                        )
-                        Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text("现场小秘书", color = Color.Black, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                            Text(secretaryPreview, color = Color(0xFF8B8FA0), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text("安全提醒", color = Color(0xFFB6B6B8), fontSize = 12.sp)
+    val metrics = rememberQumiLayoutMetrics()
+    Box(Modifier.fillMaxSize().background(LiveStyle.canvas)) {
+        Box(Modifier.fillMaxWidth().height(160.dp).background(LiveStyle.headerAuroraBrush))
+        QumiResponsiveContainer(metrics.feedMaxWidth, modifier = Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize()) {
+                Row(
+                    Modifier.fillMaxWidth().height(64.dp).padding(horizontal = metrics.horizontalMargin),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("消息", color = LiveStyle.ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.weight(1f))
+                    IconButton(onClick = onContacts, modifier = Modifier.size(40.dp)) {
+                        Box(
+                            Modifier.size(34.dp).clip(CircleShape).background(Color.White),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.PersonOutline, contentDescription = "联系人", tint = LiveStyle.ink, modifier = Modifier.size(19.dp))
                         }
                     }
                 }
-                supportName?.let { name ->
+                LazyColumn(
+                    Modifier.fillMaxWidth().weight(1f)
+                        .clip(RoundedCornerShape(topStart = LiveStyle.radiusSheet, topEnd = LiveStyle.radiusSheet))
+                        .background(Color.White),
+                    contentPadding = PaddingValues(start = metrics.horizontalMargin, end = metrics.horizontalMargin, top = 8.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
+                ) {
                     item {
                         QumiMessageRow(
-                            title = name, subtitle = supportPreview?.ifBlank { "平台客服" } ?: "平台客服",
-                            icon = Icons.Rounded.HeadsetMic, iconColor = LiveStyle.teal, onClick = onOpenSupport,
+                            title = "系统公告", subtitle = announcementPreview, date = "",
+                            icon = Icons.Rounded.Campaign, iconColor = LiveStyle.teal, imageRes = R.drawable.qumi_message_announcement,
+                            onClick = onOpenAnnouncements,
                         )
                     }
-                }
-                item {
-                    Row(Modifier.fillMaxWidth().height(82.dp).clickable(onClick = onOpenDemo), verticalAlignment = Alignment.CenterVertically) {
-                        ChatOnlineAvatar("安然", null, true, demo = true)
-                        Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                                Text("安然", color = Color.Black, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                                ChatOnlineLabel()
-                                Text("演示", color = Color(0xFF9276BA), fontSize = 10.sp)
+                    item {
+                        QumiMessageRow(
+                            title = "最近访客", subtitle = "查看近期主页访问记录", icon = Icons.Rounded.Star,
+                            iconColor = Color(0xFFF0C94C), imageRes = R.drawable.qumi_message_visitors, onClick = onOpenVisitors,
+                        )
+                    }
+                    item {
+                        QumiMessageRow(
+                            title = "互动消息", subtitle = "赞、评论和回复", icon = Icons.Rounded.Forum,
+                            iconColor = Color(0xFF7044D8), badgeCount = interactionUnread, onClick = onOpenInteractions,
+                        )
+                    }
+                    item {
+                        Row(
+                            Modifier.fillMaxWidth().height(76.dp).qumiPressClickable(onClick = onOpenSecretaryChat),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Image(
+                                painterResource(R.drawable.qumi_secretary_avatar), contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(46.dp).clip(CircleShape),
+                            )
+                            Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("现场小秘书", color = LiveStyle.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                Text(secretaryPreview, color = LiveStyle.muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            Text(demoPreview, color = Color(0xFF8B8FA0), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("安全提醒", color = LiveStyle.muted, fontSize = 12.sp)
                         }
                     }
-                }
-                items(conversations.size) { index ->
-                    val (id, name, preview) = conversations[index]
-                    Row(
-                        Modifier.fillMaxWidth().height(76.dp).clickable { onOpenConversation(id, name) },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        ChatOnlineAvatar(name, conversationAvatars[id], id in onlineUserIds)
-                        Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                                Text(name, modifier = Modifier.weight(1f, fill = false), color = Color.Black, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                if (id in onlineUserIds) ChatOnlineLabel()
-                            }
-                            Text(preview, color = Color(0xFF8B8FA0), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    supportName?.let { name ->
+                        item {
+                            QumiMessageRow(
+                                title = name, subtitle = supportPreview?.ifBlank { "平台客服" } ?: "平台客服",
+                                icon = Icons.Rounded.HeadsetMic, iconColor = LiveStyle.teal, onClick = onOpenSupport,
+                            )
                         }
                     }
-                }
-                if (!ready) item {
-                    TextButton(onClick = onConnect, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (busy) "正在连接消息服务…" else "消息服务暂不可用 · 点击重试", color = Color(0xFF8B8FA0), fontSize = 12.sp)
+                    item {
+                        Row(
+                            Modifier.fillMaxWidth().height(76.dp).qumiPressClickable(onClick = onOpenDemo),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ChatOnlineAvatar("安然", null, true, demo = true)
+                            Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("安然", color = LiveStyle.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                                    ChatOnlineLabel()
+                                    Text("演示", color = LiveStyle.accent, fontSize = 11.sp)
+                                }
+                                Text(demoPreview, color = LiveStyle.muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                    items(conversations.size) { index ->
+                        val (id, name, preview) = conversations[index]
+                        Row(
+                            Modifier.fillMaxWidth().height(74.dp).qumiPressClickable { onOpenConversation(id, name) },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ChatOnlineAvatar(name, conversationAvatars[id], id in onlineUserIds)
+                            Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                    Text(
+                                        name,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                        color = LiveStyle.ink,
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (id in onlineUserIds) ChatOnlineLabel()
+                                }
+                                Text(preview, color = LiveStyle.muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                    if (!ready) item {
+                        TextButton(onClick = onConnect, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (busy) "正在连接消息服务…" else "消息服务暂不可用 · 点击重试", color = LiveStyle.muted, fontSize = 13.sp)
+                        }
                     }
                 }
             }
@@ -814,25 +896,39 @@ private fun QumiMessageRow(
     onClick: () -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().height(82.dp).clickable(onClick = onClick),
+        Modifier.fillMaxWidth().height(76.dp).qumiPressClickable(onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (imageRes != null) Image(painterResource(imageRes), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(44.dp).clip(CircleShape))
-        else Surface(color = iconColor.copy(alpha = .13f), shape = CircleShape, modifier = Modifier.size(44.dp)) {
-            Box(contentAlignment = Alignment.Center) { Icon(icon, contentDescription = null, tint = iconColor, modifier = Modifier.size(31.dp)) }
+        if (imageRes != null) {
+            Image(
+                painterResource(imageRes),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(46.dp).clip(CircleShape),
+            )
+        } else {
+            Surface(color = iconColor.copy(alpha = .13f), shape = CircleShape, modifier = Modifier.size(46.dp)) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(icon, contentDescription = null, tint = iconColor, modifier = Modifier.size(26.dp))
+                }
+            }
         }
-        Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text(title, color = Color.Black, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            Text(subtitle, color = Color(0xFF8B8FA0), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, color = LiveStyle.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(subtitle, color = LiveStyle.muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        date?.let { Text(it, color = Color(0xFFB6B6B8), fontSize = 13.sp) }
+        date?.takeIf { it.isNotEmpty() }?.let { Text(it, color = LiveStyle.muted, fontSize = 12.sp) }
         if (badgeCount > 0) Box(
-            Modifier.width(if (badgeCount > 99) 34.dp else 21.dp).height(21.dp)
-                .clip(RoundedCornerShape(11.dp)).background(Color(0xFFFF435C)),
+            Modifier.width(if (badgeCount > 99) 34.dp else 22.dp).height(22.dp)
+                .clip(RoundedCornerShape(11.dp)).background(LiveStyle.live),
             contentAlignment = Alignment.Center,
         ) {
-            Text(if (badgeCount > 99) "99+" else badgeCount.toString(), color = Color.White,
-                fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                if (badgeCount > 99) "99+" else badgeCount.toString(),
+                color = Color.White,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
         }
     }
 }
@@ -853,11 +949,10 @@ internal fun QumiSecretaryChatScreen(token: String, onBack: () -> Unit, onSettin
     var draft by remember { mutableStateOf("") }
     var notice by remember { mutableStateOf<String?>(null) }
     notice?.let { text ->
-        AlertDialog(
-            onDismissRequest = { notice = null },
-            title = { Text("温馨提示") },
-            text = { Text(text) },
-            confirmButton = { TextButton(onClick = { notice = null }) { Text("知道了") } },
+        QumiDialog(
+            title = "温馨提示",
+            message = text,
+            onDismiss = { notice = null },
         )
     }
     Column(Modifier.fillMaxSize().background(Color.White)) {
@@ -926,15 +1021,17 @@ internal fun QumiSecretaryChatScreen(token: String, onBack: () -> Unit, onSettin
                 Text("发送", Modifier.padding(horizontal = 12.dp, vertical = 7.dp), color = Color.White, fontSize = 16.sp)
             }
         }
-        Row(Modifier.fillMaxWidth().height(58.dp).padding(horizontal = 24.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        // 缩小底栏按钮与礼盒入口占比，与顶部输入区保持轻盈比例
+        Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 24.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             QumiSecretaryTool(Icons.Rounded.PhoneInTalk, "语音通话", Color(0xFF6347E9), Color(0xFFEFEAFF)) {
                 notice = "系统小秘书暂不支持语音通话，请在用户私信中使用。"
             }
             QumiSecretaryTool(Icons.Rounded.Videocam, "视频通话", Color(0xFF3B6BE8), Color(0xFFE9F0FF)) {
                 notice = "系统小秘书暂不支持视频通话，请在用户私信中使用。"
             }
-            Image(painterResource(R.drawable.qumi_chat_gift), contentDescription = "赠送礼物", contentScale = ContentScale.Fit,
-                modifier = Modifier.size(46.dp).clickable { notice = "系统小秘书暂不支持收礼，请在用户私信中使用。" })
+            QumiChatGiftTool(contentDescription = "赠送礼物") {
+                notice = "系统小秘书暂不支持收礼，请在用户私信中使用。"
+            }
             QumiSecretaryTool(Icons.Rounded.Mood, "表情", Color(0xFF6F628D), Color(0xFFF4F2F9)) {
                 tray = if (tray == "emoji") null else "emoji"
             }
@@ -964,8 +1061,25 @@ internal fun QumiSecretaryChatScreen(token: String, onBack: () -> Unit, onSettin
 
 @Composable
 internal fun QumiSecretaryTool(icon: ImageVector, label: String, tint: Color, background: Color, enabled: Boolean = true, onClick: () -> Unit) {
-    Box(Modifier.size(46.dp).clip(CircleShape).background(background).clickable(enabled = enabled, onClick = onClick), contentAlignment = Alignment.Center) {
-        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(29.dp))
+    // 统一将私信底部圆形功能键收紧为 38dp/20dp 比例，避免底栏显得拥挤笨重
+    Box(Modifier.size(38.dp).clip(CircleShape).background(background).clickable(enabled = enabled, onClick = onClick), contentAlignment = Alignment.Center) {
+        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))
+    }
+}
+
+@Composable
+internal fun QumiChatGiftTool(enabled: Boolean = true, contentDescription: String = "送礼", onClick: () -> Unit) {
+    // 与相邻工具键共用 38dp 浅粉圆底，居中渲染 24dp 鲜艳立体礼盒图标
+    Box(
+        Modifier.size(38.dp).clip(CircleShape).background(Color(0xFFFFEEF1)).clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            painterResource(R.drawable.qumi_chat_gift),
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.size(24.dp),
+        )
     }
 }
 
@@ -1046,6 +1160,7 @@ private fun QumiReadOnlyToggleRow(title: String) {
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun QumiSecretaryProfileScreen(onBack: () -> Unit) {
+    val metrics = rememberQumiLayoutMetrics()
     var dynamic by remember { mutableStateOf(false) }
     var showMore by remember { mutableStateOf(false) }
     var showReport by remember { mutableStateOf(false) }
@@ -1053,90 +1168,154 @@ internal fun QumiSecretaryProfileScreen(onBack: () -> Unit) {
     if (showReport) QumiSystemReportDialog { showReport = false }
     val scroll = rememberLazyListState()
     val collapsed by remember { derivedStateOf { scroll.firstVisibleItemIndex >= 2 } }
-    Column(Modifier.fillMaxSize().background(Color.White)) {
+    Column(Modifier.fillMaxSize().background(LiveStyle.canvas)) {
         Box(Modifier.weight(1f)) {
-        LazyColumn(state = scroll, modifier = Modifier.fillMaxSize()) {
-            item {
-                Box(Modifier.fillMaxWidth().height(595.dp).clip(RoundedCornerShape(0.dp))) {
-                    Image(painterResource(R.drawable.qumi_secretary_avatar), null, Modifier.fillMaxWidth().requiredHeight(619.dp).offset(y = (-12).dp), contentScale = ContentScale.FillBounds)
-                    Image(painterResource(R.drawable.qumi_secretary_avatar), null, Modifier.align(Alignment.BottomStart).padding(start = 25.dp, bottom = 16.dp).size(88.dp).clip(CircleShape))
-                }
-            }
-            item {
-                Column(Modifier.padding(horizontal = 22.dp, vertical = 35.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                    Text("现场小秘书", color = QumiText, fontSize = 32.sp)
-                    Text("系统账号", Modifier.height(58.dp).padding(top = 10.dp), color = QumiSubtle, fontSize = 17.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        QumiSecretaryLevel("土豪等级", "平民级", Icons.Rounded.EmojiEvents, Color(0xFFFFF7DF), Modifier.weight(1f))
-                        QumiSecretaryLevel("魅力等级", "新秀级", Icons.Rounded.Favorite, Color(0xFFFCEBFA), Modifier.weight(1f))
-                        QumiSecretaryLevel("个人等级", "1级", Icons.Rounded.Star, Color(0xFFE9FAFB), Modifier.weight(1f))
-                    }
-                }
-                HorizontalDivider(thickness = 18.dp, color = Color(0xFFF5F6FA))
-            }
-            stickyHeader {
-                Column(Modifier.fillMaxWidth().background(Color.White)) {
-                    // Reserve the toolbar when the tabs pin, so their touch targets stay below it.
-                    Spacer(Modifier.height(112.dp))
-                    Row(Modifier.fillMaxWidth().height(78.dp).padding(horizontal = 27.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(55.dp)) {
-                    listOf("关于TA", "动态").forEachIndexed { index, label ->
-                        val selected = dynamic == (index == 1)
-                        Column(Modifier.clickable { dynamic = index == 1 }.padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(label, color = if (selected) Color.Black else Color(0xFF777777), fontSize = if (selected) 20.sp else 16.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
-                            Spacer(Modifier.height(12.dp))
-                            Box(Modifier.size(25.dp, 6.dp).clip(CircleShape).background(if (selected) Color.Black else Color.Transparent))
+            QumiResponsiveContainer(metrics.feedMaxWidth, modifier = Modifier.fillMaxSize()) {
+                LazyColumn(state = scroll, modifier = Modifier.fillMaxSize()) {
+                    item {
+                        Box(Modifier.fillMaxWidth().height(260.dp)) {
+                            Image(painterResource(R.drawable.qumi_secretary_avatar), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                            Box(
+                                Modifier.fillMaxSize().background(
+                                    Brush.verticalGradient(listOf(Color.Black.copy(alpha = .32f), Color.Transparent, Color.Black.copy(alpha = .45f))),
+                                ),
+                            )
+                            Image(
+                                painterResource(R.drawable.qumi_secretary_avatar),
+                                null,
+                                Modifier.align(Alignment.BottomStart).padding(start = 18.dp, bottom = 16.dp).size(74.dp).clip(CircleShape),
+                            )
                         }
                     }
+                    item {
+                        Column(
+                            Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 18.dp, vertical = 18.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text("现场小秘书", color = LiveStyle.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                            Text("系统账号", color = LiveStyle.muted, fontSize = 14.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                QumiSecretaryLevel("土豪等级", "平民级", Icons.Rounded.EmojiEvents, Color(0xFFFFF7DF), Modifier.weight(1f))
+                                QumiSecretaryLevel("魅力等级", "新秀级", Icons.Rounded.Favorite, Color(0xFFFCEBFA), Modifier.weight(1f))
+                                QumiSecretaryLevel("个人等级", "1级", Icons.Rounded.Star, Color(0xFFE9FAFB), Modifier.weight(1f))
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
                     }
-                    HorizontalDivider(color = Color(0xFFF5F6FA))
+                    stickyHeader {
+                        Column(Modifier.fillMaxWidth().background(Color.White)) {
+                            Spacer(Modifier.height(56.dp))
+                            Row(
+                                Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 20.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(32.dp),
+                            ) {
+                                listOf("关于TA", "动态").forEachIndexed { index, label ->
+                                    val selected = dynamic == (index == 1)
+                                    Column(
+                                        Modifier.qumiPressClickable { dynamic = index == 1 }.padding(vertical = 6.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    ) {
+                                        Text(
+                                            label,
+                                            color = if (selected) LiveStyle.ink else LiveStyle.muted,
+                                            fontSize = if (selected) 16.sp else 15.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        Box(
+                                            Modifier.size(22.dp, 3.dp).clip(CircleShape)
+                                                .background(if (selected) LiveStyle.accent else Color.Transparent),
+                                        )
+                                    }
+                                }
+                            }
+                            HorizontalDivider(thickness = .6.dp, color = LiveStyle.line)
+                        }
+                    }
+                    if (dynamic) item {
+                        Box(Modifier.fillMaxWidth().background(Color.White).padding(vertical = 36.dp)) {
+                            QumiEmptyState("动态服务暂未接入")
+                        }
+                    } else item {
+                        Column(
+                            Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 18.dp, vertical = 20.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            Text("认证信息", color = LiveStyle.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            Row(
+                                Modifier.clip(RoundedCornerShape(10.dp)).background(Color(0xFFFFF5E7)).padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Rounded.PhoneAndroid, null, Modifier.size(18.dp), tint = Color(0xFFFFB22D))
+                                Spacer(Modifier.width(6.dp))
+                                Text("手机认证", color = Color(0xFFCC8212), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            }
+                            Text("个人信息", color = LiveStyle.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
+                            listOf("现居：暂无" to "星座：暂无", "身高：暂无" to "体重：暂无", "职业：暂无" to "年收入：暂无", "婚姻：保密" to "").forEach { (left, right) ->
+                                Row(Modifier.fillMaxWidth()) {
+                                    Text(left, Modifier.weight(1f), color = LiveStyle.muted, fontSize = 14.sp)
+                                    Text(right, Modifier.weight(1f), color = LiveStyle.muted, fontSize = 14.sp)
+                                }
+                            }
+                            Text("我的标签", color = LiveStyle.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
+                            Text("系统默认安全与公告指引助手", color = LiveStyle.muted, fontSize = 14.sp)
+                            Text("交友心声", color = LiveStyle.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
+                            Text("安全使用平台功能，遇到异常请及时举报反馈。", color = LiveStyle.muted, fontSize = 14.sp, lineHeight = 20.sp)
+                        }
+                    }
                 }
             }
-            if (dynamic) item { QumiEmptyState("动态服务暂未接入") } else item {
-                Column(Modifier.padding(horizontal = 27.dp).padding(top = 30.dp, bottom = 40.dp)) {
-                    Text("认证信息", color = Color.Black, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(26.dp))
-                    Row(Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFFFFF5E7)).padding(horizontal = 14.dp, vertical = 19.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.PhoneAndroid, null, Modifier.size(26.dp, 31.dp), tint = Color(0xFFFFB22D))
-                        Spacer(Modifier.width(6.dp))
-                        Text("手机认证", color = Color(0xFFFFB22D), fontSize = 23.sp)
-                    }
-                    Spacer(Modifier.height(40.dp))
-                    Text("个人信息", color = Color.Black, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(32.dp))
-                    listOf("现居：暂无" to "星座：暂无", "身高：暂无" to "体重：暂无", "职业：2131821821" to "年收入：暂无", "婚姻：保密" to "").forEach { (left, right) ->
-                        Row(Modifier.fillMaxWidth()) {
-                            Text(left, Modifier.weight(1f), color = LiveStyle.muted, fontSize = 24.sp)
-                            Text(right, Modifier.weight(1f), color = LiveStyle.muted, fontSize = 24.sp)
-                        }
-                        Spacer(Modifier.height(32.dp))
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Text("我的的标签", color = Color.Black, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(68.dp))
-                    Text("交友心声", color = Color.Black, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(32.dp))
-                    Text("想找个有缘且有趣的人，快来联系我吧～", color = LiveStyle.muted, fontSize = 25.sp)
+            Row(
+                Modifier.fillMaxWidth().height(56.dp).background(if (collapsed || scroll.firstVisibleItemIndex > 0) Color.White else Color.Transparent),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onBack, modifier = Modifier.padding(start = 6.dp).size(48.dp)) {
+                    Box(
+                        Modifier.size(32.dp).clip(CircleShape).background(Color.Black.copy(alpha = .32f)),
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(Icons.Rounded.ArrowBack, "返回", tint = Color.White, modifier = Modifier.size(18.dp)) }
+                }
+                Text(
+                    "现场小秘书的主页",
+                    Modifier.weight(1f),
+                    color = if (collapsed || scroll.firstVisibleItemIndex > 0) LiveStyle.ink else Color.White,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                )
+                IconButton(onClick = { showMore = true }, modifier = Modifier.padding(end = 6.dp).size(48.dp)) {
+                    Box(
+                        Modifier.size(32.dp).clip(CircleShape).background(Color.Black.copy(alpha = .32f)),
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(Icons.Rounded.MoreHoriz, "更多", tint = Color.White, modifier = Modifier.size(18.dp)) }
                 }
             }
         }
-            Row(Modifier.fillMaxWidth().height(92.dp).background(if (collapsed || scroll.firstVisibleItemIndex > 0) Color.White else Color.Transparent), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack, modifier = Modifier.padding(start = 19.dp).size(48.dp)) {
-                    Box(Modifier.size(31.dp).clip(RoundedCornerShape(11.dp)).background(Color(0xFFBDBDBD)), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.ArrowBack, "返回", tint = Color.White) }
-                }
-                Text("现场小秘书的主页", Modifier.weight(1f), color = if (collapsed || scroll.firstVisibleItemIndex > 0) Color.Black else Color.White, fontSize = 30.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                IconButton(onClick = { showMore = true }, modifier = Modifier.padding(end = 19.dp).size(48.dp)) {
-                    Box(Modifier.size(31.dp).clip(RoundedCornerShape(11.dp)).background(Color(0xFFBDBDBD)), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.MoreHoriz, "更多", tint = Color.White) }
-                }
+        Row(
+            Modifier.fillMaxWidth().background(Color.White).navigationBarsPadding().padding(horizontal = 24.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(24.dp),
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(Icons.Rounded.PersonAdd, null, Modifier.size(20.dp), tint = LiveStyle.live)
+                Spacer(Modifier.height(3.dp))
+                Text("关注", color = LiveStyle.muted, fontSize = 12.sp)
             }
-        }
-        Row(Modifier.fillMaxWidth().height(145.dp).padding(start = 56.dp, end = 56.dp, top = 22.dp, bottom = 22.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(55.dp)) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) { Icon(Icons.Rounded.PersonAdd, null, Modifier.size(23.dp), tint = LiveStyle.live); Spacer(Modifier.height(8.dp)); Text("关注", color = Color(0xFF777777), fontSize = 20.sp) }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) { Icon(Icons.Rounded.ChatBubbleOutline, null, Modifier.size(23.dp), tint = LiveStyle.live); Spacer(Modifier.height(8.dp)); Text("私信", color = Color(0xFF777777), fontSize = 20.sp) }
-            Surface(Modifier.weight(1f).height(70.dp), color = LiveStyle.live, shape = CircleShape) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(Icons.Rounded.ChatBubbleOutline, null, Modifier.size(20.dp), tint = LiveStyle.live)
+                Spacer(Modifier.height(3.dp))
+                Text("私信", color = LiveStyle.muted, fontSize = 12.sp)
+            }
+            Surface(
+                Modifier.weight(1f).height(44.dp).qumiPressClickable(onClick = onBack),
+                color = LiveStyle.live,
+                shape = CircleShape,
+            ) {
                 Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Mood, null, Modifier.size(39.dp), tint = Color.White)
-                    Spacer(Modifier.width(8.dp))
-                    Text("打招呼", color = Color.White, fontSize = 32.sp)
+                    Icon(Icons.Rounded.Mood, null, Modifier.size(20.dp), tint = Color.White)
+                    Spacer(Modifier.width(6.dp))
+                    Text("返回聊天", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -1145,11 +1324,14 @@ internal fun QumiSecretaryProfileScreen(onBack: () -> Unit) {
 
 @Composable
 private fun QumiSecretaryLevel(label: String, value: String, image: androidx.compose.ui.graphics.vector.ImageVector, background: Color, modifier: Modifier) {
-    Row(modifier.height(110.dp).clip(RoundedCornerShape(9.dp)).background(background).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(image, null, Modifier.size(52.dp), tint = Color(0xFFB88746))
-        Column(Modifier.padding(start = 7.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text(value, color = Color(0xFF78786E), fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-            Text(label, color = Color(0xFF78786E), fontSize = 16.sp, maxLines = 1)
+    Row(
+        modifier.height(68.dp).clip(RoundedCornerShape(12.dp)).background(background).padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(image, null, Modifier.size(26.dp), tint = Color(0xFFB88746))
+        Column(Modifier.padding(start = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(value, color = Color(0xFF78786E), fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text(label, color = Color(0xFF78786E), fontSize = 11.sp, maxLines = 1)
         }
     }
 }
@@ -1317,54 +1499,83 @@ internal fun QumiTaskCenterScreen(token: String, onBack: () -> Unit, onOpenMomen
 
 @Composable
 internal fun QumiGuardScreen(token: String, onBack: () -> Unit) {
+    val metrics = rememberQumiLayoutMetrics()
     var showRules by remember { mutableStateOf(false) }
     var supporters by remember { mutableStateOf<List<CreatorSupporter>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var loading by remember { mutableStateOf(true) }
     var reload by remember { mutableIntStateOf(0) }
     val api = remember { LivePlatformApi() }
     LaunchedEffect(token, reload) {
+        loading = true
         error = null
         runCatching { api.creatorSupporters(token) }
             .onSuccess { supporters = it }
             .onFailure { error = it.message ?: "支持记录加载失败" }
+        loading = false
     }
-    Column(Modifier.fillMaxSize().background(Color(0xFFF5F5F8))) {
-        Row(Modifier.fillMaxWidth().height(56.dp).background(LiveStyle.liveSoft), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.Rounded.ArrowBack, contentDescription = "返回") }
-            Text("我的守护", Modifier.weight(1f), color = QumiText, fontSize = 20.sp)
-            IconButton(onClick = { reload++ }) { Icon(Icons.Rounded.Refresh, contentDescription = "刷新支持记录", tint = QumiText) }
-            TextButton(onClick = { showRules = true }) { Text("说明", color = QumiText) }
-        }
-        Text("近7日收到的礼物支持", Modifier.padding(horizontal = 18.dp, vertical = 12.dp), color = QumiSubtle, fontSize = 13.sp)
-        when {
-            supporters == null && error == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            error != null && supporters == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { TextButton(onClick = { reload++ }) { Text("${error} · 点击重试") } }
-            supporters.isNullOrEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Rounded.Shield, contentDescription = null, tint = LiveStyle.muted, modifier = Modifier.size(46.dp))
-                    Text("近7日还没有礼物支持记录", color = QumiSubtle, fontSize = 15.sp, modifier = Modifier.padding(top = 12.dp))
-                }
-            }
-            else -> LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                itemsIndexed(supporters.orEmpty(), key = { _, supporter -> supporter.userId }) { index, supporter ->
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color.White).padding(horizontal = 15.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("${index + 1}", color = LiveStyle.live, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(34.dp))
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("用户 ID ${supporter.userId}", color = QumiText, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                            Text("${supporter.giftCount} 件礼物", color = QumiSubtle, fontSize = 12.sp)
+    Column(Modifier.fillMaxSize().background(LiveStyle.canvas)) {
+        QumiScreenHeader(
+            title = "我的守护",
+            onBack = onBack,
+            onRefresh = { reload++ },
+            trailing = { TextButton(onClick = { showRules = true }) { Text("说明", color = LiveStyle.accent) } },
+        )
+        QumiPullToRefreshBox(
+            isRefreshing = loading,
+            onRefresh = { reload++ },
+            modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = metrics.horizontalMargin, vertical = 10.dp),
+        ) {
+            QumiResponsiveContainer(metrics.feedMaxWidth, modifier = Modifier.fillMaxSize()) {
+                Column(Modifier.fillMaxSize()) {
+                    Text("近 7 日收到的礼物支持", Modifier.padding(bottom = 10.dp), color = LiveStyle.muted, fontSize = 13.sp)
+                    when {
+                        loading && supporters == null -> QumiListSkeleton(count = 4)
+                        error != null && supporters == null -> QumiStatusCard(
+                            icon = Icons.Rounded.Shield,
+                            title = "记录加载失败",
+                            subtitle = error!!,
+                            actionLabel = "点击重试",
+                            onAction = { reload++ },
+                        )
+                        supporters.isNullOrEmpty() -> QumiStatusCard(
+                            icon = Icons.Rounded.Shield,
+                            title = "近 7 日还没有礼物支持记录",
+                            subtitle = "收到观众礼物后会按金币总额统计在这里",
+                        )
+                        else -> LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            itemsIndexed(supporters.orEmpty(), key = { _, supporter -> supporter.userId }) { index, supporter ->
+                                Row(
+                                    Modifier.fillMaxWidth().qumiCard(LiveStyle.radiusCard).padding(horizontal = 15.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        "${index + 1}",
+                                        color = if (index < 3) LiveStyle.live else LiveStyle.muted,
+                                        fontSize = 17.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.width(34.dp),
+                                    )
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text("用户 ID ${supporter.userId}", color = LiveStyle.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                        Text("${supporter.giftCount} 件礼物", color = LiveStyle.muted, fontSize = 12.sp)
+                                    }
+                                    Text("${supporter.coins} 金币", color = LiveStyle.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
                         }
-                        Text("${supporter.coins} 金币", color = QumiText, fontSize = 14.sp)
                     }
                 }
             }
         }
     }
-    if (showRules) AlertDialog(
-        onDismissRequest = { showRules = false },
-        title = { Text("数据说明") },
-        text = { Text("榜单统计当前账号近7日收到的已结算直播礼物，按金币总额排序。列表是礼物记录，不代表平台授予守护身份、特权或奖励。") },
-        confirmButton = { TextButton(onClick = { showRules = false }) { Text("知道了") } },
-    )
+    if (showRules) {
+        QumiDialog(
+            title = "数据说明",
+            message = "榜单统计当前账号近7日收到的已结算直播礼物，按金币总额排序。列表是礼物记录，不代表平台授予守护身份、特权或奖励。",
+            onDismiss = { showRules = false },
+        )
+    }
 }
 
 @Composable
@@ -1593,73 +1804,90 @@ internal fun QumiIdentityScreen(
     onRefresh: () -> Unit,
     onStartRealName: () -> Unit,
 ) {
+    val metrics = rememberQumiLayoutMetrics()
     var confirmRealName by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
-    if (confirmRealName) AlertDialog(
-        onDismissRequest = { confirmRealName = false },
-        title = { Text("开始实名认证") },
-        text = { Text("将打开平台配置的认证服务。只有在服务商页面继续后才会提交认证资料；本应用不会收集证件信息。") },
-        confirmButton = { TextButton(enabled = !starting, onClick = { confirmRealName = false; onStartRealName() }) { Text(if (starting) "正在连接…" else "继续") } },
-        dismissButton = { TextButton(onClick = { confirmRealName = false }) { Text("取消") } },
-    )
-    notice?.let { message -> AlertDialog(onDismissRequest = { notice = null }, title = { Text("认证状态") }, text = { Text(message) }, confirmButton = { TextButton(onClick = { notice = null }) { Text("知道了") } }) }
+    if (confirmRealName) {
+        QumiDialog(
+            title = "开始实名认证",
+            message = "将打开平台配置的认证服务。只有在服务商页面继续后才会提交认证资料；本应用不会收集证件信息。",
+            confirmLabel = if (starting) "正在连接…" else "继续",
+            confirmEnabled = !starting,
+            dismissLabel = "取消",
+            onDismiss = { confirmRealName = false },
+            onConfirm = { confirmRealName = false; onStartRealName() },
+        )
+    }
+    notice?.let { message ->
+        QumiDialog(
+            title = "认证状态",
+            message = message,
+            onDismiss = { notice = null },
+        )
+    }
     val items = listOf(
-        Triple("实名认证", "提高交友成功率", Icons.Rounded.Badge),
+        Triple("实名认证", "开启直播及更多核心权限", Icons.Rounded.Badge),
         Triple("微信认证", "可使用微信进行打款", Icons.Rounded.ChatBubbleOutline),
-        Triple("真人认证", "提高交友成功率", Icons.Rounded.Face),
-        Triple("语音签名", "提高交友成功率", Icons.Rounded.Mic),
-        Triple("手机认证", "提高交友成功率", Icons.Rounded.PhoneAndroid),
+        Triple("真人认证", "提高交友推荐权重", Icons.Rounded.Face),
+        Triple("语音签名", "丰富个人资料展示", Icons.Rounded.Mic),
+        Triple("手机认证", "提高账号安全等级", Icons.Rounded.PhoneAndroid),
     )
     val colors = listOf(
-        Color(0xFFFF9C98), Color(0xFF18BD19), LiveStyle.tealSoft,
-        Color(0xFFFFC994), LiveStyle.liveSoft,
+        Color(0xFFFF8F8A), Color(0xFF18BD19), LiveStyle.teal,
+        Color(0xFFFFB25E), LiveStyle.live,
     )
-    Column(Modifier.fillMaxSize().background(Color(0xFFF5F5F7))) {
+    Column(Modifier.fillMaxSize().background(LiveStyle.canvas)) {
         QumiPageTitle("我的认证", onBack, onRefresh)
-        if (error != null) Text(error, Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp), color = Color(0xFFB84B52), fontSize = 13.sp)
-        LazyColumn(
-            Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            items(items.size) { index ->
-                val (title, subtitle, icon) = items[index]
-                val status = if (index == 0) when {
-                    loading -> "正在读取"
-                    verification?.status == "VERIFIED" -> "已认证"
-                    verification?.status == "PENDING" -> "认证中"
-                    verification?.status == "REJECTED" -> "未通过"
-                    verification?.enabled == true -> "未认证"
-                    verification != null -> "服务未启用"
-                    else -> "点击重试"
-                } else "暂未接入"
-                Surface(Modifier.fillMaxWidth().clickable {
-                    if (index != 0) notice = "${title}服务暂未接入，当前没有提交任何资料。"
-                    else when {
-                        verification?.status == "VERIFIED" -> notice = "该账号已完成实名认证。"
-                        verification == null -> onRefresh()
-                        !verification.enabled -> notice = "平台尚未配置实名认证服务，请稍后再试。"
-                        verification?.enabled == true -> confirmRealName = true
-                        else -> confirmRealName = true
-                    }
-                }, color = Color.White, shape = RoundedCornerShape(14.dp)) {
+        QumiResponsiveContainer(metrics.feedMaxWidth, modifier = Modifier.weight(1f)) {
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = metrics.horizontalMargin, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (error != null) item {
+                    Text(error, Modifier.fillMaxWidth().padding(bottom = 4.dp), color = Color(0xFFB84B52), fontSize = 13.sp)
+                }
+                items(items.size) { index ->
+                    val (title, subtitle, icon) = items[index]
+                    val status = if (index == 0) when {
+                        loading -> "正在读取"
+                        verification?.status == "VERIFIED" -> "已认证"
+                        verification?.status == "PENDING" -> "认证中"
+                        verification?.status == "REJECTED" -> "未通过"
+                        verification?.enabled == true -> "未认证"
+                        verification != null -> "服务未启用"
+                        else -> "点击重试"
+                    } else "暂未接入"
                     Row(
-                        Modifier.fillMaxWidth().height(108.dp).padding(horizontal = 22.dp),
+                        Modifier.fillMaxWidth()
+                            .height(78.dp)
+                            .qumiCard(LiveStyle.radiusLarge)
+                            .qumiPressClickable {
+                                if (index != 0) notice = "${title}服务暂未接入，当前没有提交任何资料。"
+                                else when {
+                                    verification?.status == "VERIFIED" -> notice = "该账号已完成实名认证。"
+                                    verification == null -> onRefresh()
+                                    !verification.enabled -> notice = "平台尚未配置实名认证服务，请稍后再试。"
+                                    verification.enabled -> confirmRealName = true
+                                }
+                            }
+                            .padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(18.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         Box(
-                            Modifier.size(58.dp).clip(RoundedCornerShape(16.dp)).background(colors[index]),
+                            Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(colors[index]),
                             contentAlignment = Alignment.Center,
-                        ) { Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(32.dp)) }
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text(title, color = QumiText, fontSize = 20.sp, fontWeight = FontWeight.Medium)
-                            Text(subtitle, color = Color(0xFF9A9A9E), fontSize = 15.sp)
+                        ) { Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp)) }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(title, color = LiveStyle.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                            Text(subtitle, color = LiveStyle.muted, fontSize = 13.sp)
                         }
                         Text(
                             status,
-                            color = if (verification?.status == "VERIFIED" && index == 0) Color(0xFF42A56B) else Color(0xFFB9B9BD),
-                            fontSize = 14.sp,
+                            color = if (verification?.status == "VERIFIED" && index == 0) Color(0xFF289C62) else LiveStyle.muted,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
                             maxLines = 1,
                         )
                     }
@@ -1707,6 +1935,9 @@ internal fun QumiPersonalHomeScreen(
             .onFailure { dynamicError = it.message ?: "动态加载失败"; dynamicPosts = emptyList(); dynamicNextCursor = "" }
         dynamicLoading = false
     }
+    val metrics = rememberQumiLayoutMetrics()
+    Box(Modifier.fillMaxSize().background(LiveStyle.canvas)) {
+    QumiResponsiveContainer(metrics.feedMaxWidth) {
     LazyColumn(Modifier.fillMaxSize().background(Color.White)) {
         item {
             Box(Modifier.fillMaxWidth().height(260.dp).background(LiveStyle.stage)) {
@@ -1830,12 +2061,17 @@ internal fun QumiPersonalHomeScreen(
             }
         }
     }
+    }
+    }
     deletePost?.let { post ->
-        AlertDialog(
-            onDismissRequest = { if (!deletingPost) deletePost = null },
-            title = { Text("删除这条动态？") },
-            text = { Text("删除后将从动态列表中移除。") },
-            confirmButton = { TextButton(enabled = !deletingPost, onClick = {
+        QumiConfirmSheet(
+            title = "删除这条动态？",
+            message = "删除后将从动态列表中移除。",
+            confirmLabel = if (deletingPost) "删除中…" else "删除",
+            busy = deletingPost,
+            destructive = true,
+            onDismiss = { if (!deletingPost) deletePost = null },
+            onConfirm = {
                 deletingPost = true
                 scope.launch {
                     runCatching { api.deleteMoment(session.token, post.id) }
@@ -1843,8 +2079,7 @@ internal fun QumiPersonalHomeScreen(
                         .onFailure { dynamicError = it.message ?: "删除失败，请重试" }
                     deletingPost = false
                 }
-            }) { Text(if (deletingPost) "删除中" else "删除") } },
-            dismissButton = { TextButton(enabled = !deletingPost, onClick = { deletePost = null }) { Text("取消") } },
+            },
         )
     }
     dynamicCommentsFor?.let { post ->
@@ -1960,13 +2195,17 @@ internal fun QumiPublicProfileScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize().background(Color.White)) {
-        Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.Rounded.ArrowBack, contentDescription = "返回", tint = QumiText) }
-            Text(user?.username ?: fallbackName, Modifier.weight(1f), color = QumiText, fontSize = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-            if (userId != currentUserId) TextButton(enabled = user != null, onClick = { user?.let { onBlock(it.id) } }) { Text("屏蔽", color = QumiSubtle) }
-            else Spacer(Modifier.width(64.dp))
-        }
+    val metrics = rememberQumiLayoutMetrics()
+    Column(Modifier.fillMaxSize().background(LiveStyle.canvas)) {
+        QumiScreenHeader(
+            title = user?.username ?: fallbackName,
+            onBack = onBack,
+            trailing = if (userId != currentUserId) ({
+                TextButton(enabled = user != null, onClick = { user?.let { onBlock(it.id) } }) { Text("屏蔽", color = QumiSubtle) }
+            }) else null,
+        )
+        QumiResponsiveContainer(metrics.feedMaxWidth, modifier = Modifier.weight(1f)) {
+        Column(Modifier.fillMaxSize().background(Color.White)) {
         when {
             loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             user == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -2071,6 +2310,8 @@ internal fun QumiPublicProfileScreen(
                 }
             }
         }
+        }
+        }
     }
     commentsFor?.let { post ->
         QumiMomentCommentsSheet(token, post, onDismiss = { commentsFor = null }, onCountChanged = { delta ->
@@ -2082,44 +2323,111 @@ internal fun QumiPublicProfileScreen(
 
 @Composable
 private fun QumiBalanceCard(label: String, amount: String, background: Color, icon: ImageVector, iconTint: Color, action: String, modifier: Modifier, onClick: () -> Unit) {
-    Column(modifier.height(70.dp).clip(RoundedCornerShape(8.dp)).background(Brush.horizontalGradient(listOf(background, Color.White))).clickable(onClick = onClick).padding(horizontal = 9.dp, vertical = 5.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(30.dp).clip(CircleShape).background(background), contentAlignment = Alignment.Center) {
-                Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(22.dp))
+    Column(
+        modifier.heightIn(min = 64.dp)
+            .qumiCard(LiveStyle.radiusLarge, background = Color.White)
+            .background(Brush.horizontalGradient(listOf(background.copy(alpha = .75f), Color.White)), shape = RoundedCornerShape(LiveStyle.radiusLarge))
+            .qumiPressClickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        // 顶行精简为图标+名称+轻文字入口，避免窄屏半宽卡片右侧「查看 >」被裁切
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(24.dp).clip(CircleShape).background(background), contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
             }
-            Text(label, Modifier.weight(1f).padding(start = 6.dp), color = QumiText, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(action, Modifier.clip(RoundedCornerShape(2.dp)).background(background).padding(horizontal = 2.dp, vertical = 1.dp), color = iconTint,
-                style = androidx.compose.ui.text.TextStyle(fontSize = 9.sp, lineHeight = 10.sp,
-                    platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)))
-            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Color(0xFFBABCC5), modifier = Modifier.size(15.dp))
+            Text(
+                label,
+                Modifier.weight(1f).padding(start = 7.dp),
+                color = LiveStyle.ink,
+                fontSize = 14.sp,
+                lineHeight = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                action,
+                color = iconTint,
+                fontSize = 11.sp,
+                lineHeight = 14.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+            )
+            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = LiveStyle.muted, modifier = Modifier.size(15.dp))
         }
-        Text(amount, Modifier.padding(start = 36.dp), color = QumiText, fontWeight = FontWeight.Bold, maxLines = 1,
-            style = androidx.compose.ui.text.TextStyle(fontSize = 16.sp, lineHeight = 20.sp,
-                platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)))
+        Text(
+            amount,
+            Modifier.padding(start = 33.dp),
+            color = LiveStyle.ink,
+            fontSize = 17.sp,
+            lineHeight = 22.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
 @Composable
 private fun QumiShortcut(label: String, imageRes: Int, onClick: () -> Unit, modifier: Modifier, badge: String? = null) {
-    Column(modifier.height(80.dp).clickable(onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        Box(Modifier.size(54.dp), contentAlignment = Alignment.Center) {
-            Image(painterResource(imageRes), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(47.dp).clip(CircleShape))
+    Column(
+        modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).qumiPressClickable(onClick = onClick).padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        // 图标居下留出顶部肩位，角标右偏避开中心图形且不贴卡片边缘
+        Box(Modifier.fillMaxWidth().height(44.dp)) {
+            Image(
+                painterResource(imageRes),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.align(Alignment.BottomCenter).size(32.dp).clip(CircleShape),
+            )
             badge?.let {
-                Text(it, Modifier.align(Alignment.TopEnd).clip(RoundedCornerShape(3.dp)).background(Color(0xFFE85749)).padding(horizontal = 3.dp), color = Color.White, fontSize = 8.sp, lineHeight = 9.sp, maxLines = 1)
+                Text(
+                    it,
+                    Modifier.align(Alignment.TopCenter)
+                        .offset(x = 20.dp, y = 0.dp)
+                        .clip(RoundedCornerShape(topStart = 7.dp, topEnd = 7.dp, bottomEnd = 7.dp, bottomStart = 2.dp))
+                        .background(Color(0xFFE85749))
+                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                    color = Color.White,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    lineHeight = 11.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                )
             }
         }
-        Text(label, Modifier.padding(top = 1.dp), color = QumiText, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            label,
+            color = LiveStyle.ink,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
 @Composable
 private fun MineMenuRow(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, iconSize: Dp = 19.dp, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().height(47.dp).clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = null, tint = Color(0xFF5E6068), modifier = Modifier.size(iconSize))
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).qumiPressClickable(onClick = onClick).padding(horizontal = 4.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, tint = LiveStyle.inkSecondary, modifier = Modifier.size(iconSize))
         }
-        Text(label, Modifier.weight(1f), color = QumiText, fontSize = 13.sp)
-        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Color(0xFF8F929B), modifier = Modifier.size(16.dp))
+        Text(label, Modifier.weight(1f), color = LiveStyle.ink, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
+        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = LiveStyle.muted, modifier = Modifier.size(18.dp))
     }
 }
 
@@ -2128,12 +2436,14 @@ internal fun QumiBalanceScreen(
     wallet: Wallet?, rechargeOrders: List<RechargeOrder>, rechargeOrdersError: String?,
     onBack: () -> Unit, onRefresh: () -> Unit,
 ) {
+    val metrics = rememberQumiLayoutMetrics()
     var showRechargeQr by remember { mutableStateOf(false) }
-    val balancePurple = Color(0xFF7044D8)
+    val balancePurple = LiveStyle.accent
     if (showRechargeQr) DisplayQrDialog(DisplayQrKind.SUPPORT, onDismiss = { showRechargeQr = false })
-    Column(Modifier.fillMaxSize().background(Color(0xFFF6F4FC))) {
+    Column(Modifier.fillMaxSize().background(LiveStyle.canvas)) {
         QumiPageTitle("余额", onBack, onRefresh)
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        QumiResponsiveContainer(metrics.feedMaxWidth, modifier = Modifier.weight(1f)) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = metrics.horizontalMargin, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             item {
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
                     .background(Brush.linearGradient(listOf(Color(0xFFE2D7FF), Color(0xFFF2E9FF), Color(0xFFE4DFFF))))
@@ -2157,7 +2467,7 @@ internal fun QumiBalanceScreen(
                 }
                 rechargeOrders.isEmpty() -> item { QumiEmptyState("暂无充值记录") }
                 else -> items(rechargeOrders, key = { it.id }) { order ->
-                    Surface(color = Color.White, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    Box(Modifier.fillMaxWidth().qumiCard(LiveStyle.radiusCard)) {
                         Row(Modifier.padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                 Text(if (order.source == "MANUAL") "人工充值" else "充值到账", color = QumiText, fontSize = 15.sp, fontWeight = FontWeight.Medium)
@@ -2172,6 +2482,7 @@ internal fun QumiBalanceScreen(
                 }
             }
         }
+        }
     }
 }
 
@@ -2181,63 +2492,97 @@ internal fun QumiWalletScreen(
     onBack: () -> Unit, onRefresh: () -> Unit,
     onBills: (Int) -> Unit, onWithdraw: () -> Unit,
 ) {
+    val metrics = rememberQumiLayoutMetrics()
     var showBalanceInfo by remember { mutableStateOf(false) }
-    if (showBalanceInfo) AlertDialog(
-        onDismissRequest = { showBalanceInfo = false },
-        title = { Text("钱包余额") },
-        text = { Text("收益以人民币展示，按平台当前结算规则折算，实际到账金额以提现记录为准。") },
-        confirmButton = { TextButton(onClick = { showBalanceInfo = false }) { Text("知道了") } },
-    )
-    Column(Modifier.fillMaxSize().background(QumiPage)) {
+    if (showBalanceInfo) {
+        QumiDialog(
+            title = "钱包余额说明",
+            message = "收益以人民币展示，按平台当前结算规则折算，实际到账金额以提现记录为准。",
+            onDismiss = { showBalanceInfo = false },
+        )
+    }
+    Column(Modifier.fillMaxSize().background(LiveStyle.canvas)) {
         QumiPageTitle("我的钱包", onBack, onRefresh)
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            item {
-                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
-                    .background(Brush.linearGradient(listOf(Color(0xFFB5D8FF), Color(0xFFE0F6F8), Color(0xFFFFE7F1))))
-                    .padding(horizontal = 9.dp, vertical = 12.dp)) {
-                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Color.White)
-                        .padding(horizontal = 20.dp, vertical = 23.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                        Box(Modifier.fillMaxWidth().height(112.dp)) {
-                            Column(Modifier.align(Alignment.TopStart), verticalArrangement = Arrangement.spacedBy(17.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Box(Modifier.size(24.dp).clip(CircleShape)
-                                        .background(Brush.linearGradient(listOf(Color(0xFFFFE985), Color(0xFFF1AF22)))), contentAlignment = Alignment.Center) {
-                                        Text("¥", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        QumiResponsiveContainer(metrics.feedMaxWidth, modifier = Modifier.weight(1f)) {
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = metrics.horizontalMargin, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                item {
+                    Box(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
+                            .background(Brush.linearGradient(listOf(Color(0xFFB5D8FF), Color(0xFFE0F6F8), Color(0xFFFFE7F1))))
+                            .padding(horizontal = 9.dp, vertical = 12.dp),
+                    ) {
+                        Column(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Color.White)
+                                .padding(horizontal = 20.dp, vertical = 22.dp),
+                            verticalArrangement = Arrangement.spacedBy(20.dp),
+                        ) {
+                            Box(Modifier.fillMaxWidth().height(108.dp)) {
+                                Column(Modifier.align(Alignment.TopStart), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Box(
+                                            Modifier.size(24.dp).clip(CircleShape)
+                                                .background(Brush.linearGradient(listOf(Color(0xFFFFE985), Color(0xFFF1AF22)))),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text("¥", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                        Text("可提现收益", color = LiveStyle.ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                                        Icon(
+                                            Icons.Rounded.Info,
+                                            contentDescription = "余额说明",
+                                            tint = LiveStyle.muted,
+                                            modifier = Modifier.size(18.dp).qumiPressClickable { showBalanceInfo = true },
+                                        )
                                     }
-                                    Text("可提现收益", color = Color.Black, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                                    Icon(Icons.Rounded.Info, contentDescription = "余额说明", tint = Color(0xFF9A9AA2),
-                                        modifier = Modifier.size(18.dp).clickable { showBalanceInfo = true })
+                                    Text(
+                                        formatCreatorRmb(withdrawable.availableDiamonds, moneyRules),
+                                        color = Color(0xFFCF182D),
+                                        fontSize = 30.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
                                 }
-                                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    Text(formatCreatorRmb(withdrawable.availableDiamonds, moneyRules), color = Color(0xFFCF182D), fontSize = 30.sp, fontWeight = FontWeight.Medium)
-                                }
+                                WalletIllustration(Modifier.align(Alignment.TopEnd).padding(top = 2.dp))
                             }
-                            WalletIllustration(Modifier.align(Alignment.TopEnd).padding(top = 2.dp))
-                        }
-                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).background(Color(0xFFF6F6F8))
-                            .padding(vertical = 17.dp), verticalAlignment = Alignment.CenterVertically) {
-                            QumiIncomeMetric("今日收入", formatCreatorRmb(daily?.diamonds ?: 0, moneyRules), Modifier.weight(1f))
-                            Box(Modifier.width(1.dp).height(48.dp).background(Color(0xFFE0E0E3)))
-                            QumiIncomeMetric("本月收入", formatCreatorRmb(monthly?.diamonds ?: 0, moneyRules), Modifier.weight(1f))
-                        }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            OutlinedButton(onClick = onWithdraw, modifier = Modifier.weight(1f).height(46.dp), shape = CircleShape,
-                                border = BorderStroke(1.dp, QumiPurple), colors = ButtonDefaults.outlinedButtonColors(contentColor = QumiPurple)) {
-                                Text("提现", fontSize = 16.sp)
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).background(LiveStyle.raised).padding(vertical = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                QumiIncomeMetric("今日收入", formatCreatorRmb(daily?.diamonds ?: 0, moneyRules), Modifier.weight(1f))
+                                Box(Modifier.width(1.dp).height(44.dp).background(LiveStyle.line))
+                                QumiIncomeMetric("本月收入", formatCreatorRmb(monthly?.diamonds ?: 0, moneyRules), Modifier.weight(1f))
                             }
-                            Button(onClick = { onBills(3) }, modifier = Modifier.weight(1f).height(46.dp), shape = CircleShape,
-                                colors = ButtonDefaults.buttonColors(containerColor = QumiPurple)) {
-                                Text("提现记录", fontSize = 16.sp)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                OutlinedButton(
+                                    onClick = onWithdraw,
+                                    modifier = Modifier.weight(1f).height(46.dp),
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, QumiPurple),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = QumiPurple),
+                                ) { Text("提现", fontSize = 15.sp, fontWeight = FontWeight.Medium) }
+                                Button(
+                                    onClick = { onBills(3) },
+                                    modifier = Modifier.weight(1f).height(46.dp),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = QumiPurple),
+                                ) { Text("提现记录", fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
                             }
                         }
                     }
                 }
-            }
-            item {
-                Surface(color = Color.White, shape = RoundedCornerShape(8.dp)) {
-                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    Column(Modifier.fillMaxWidth().qumiCard(LiveStyle.radiusLarge).padding(horizontal = 16.dp, vertical = 10.dp)) {
                         QumiSettingsRow("提现记录", Icons.Rounded.ReceiptLong, onClick = { onBills(3) })
-                        Text("已结算 ${formatCreatorRmb(withdrawable.earnedDiamonds, moneyRules)} · 已申请提现 ${formatCreatorRmb(withdrawable.reservedDiamonds, moneyRules)}", color = QumiSubtle, fontSize = 13.sp)
+                        HorizontalDivider(thickness = .6.dp, color = LiveStyle.line)
+                        Text(
+                            "已结算 ${formatCreatorRmb(withdrawable.earnedDiamonds, moneyRules)} · 已申请提现 ${formatCreatorRmb(withdrawable.reservedDiamonds, moneyRules)}",
+                            color = LiveStyle.muted,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
+                        )
                     }
                 }
             }
@@ -2398,9 +2743,12 @@ internal fun QumiSettingsScreen(
     onBlacklist: () -> Unit,
     onChangePassword: () -> Unit,
     onLogout: () -> Unit,
+    onShowAppUpdate: (AppUpdate) -> Unit = {},
 ) {
+    val metrics = rememberQumiLayoutMetrics()
     val context = LocalContext.current
     var showInfo by remember { mutableStateOf<String?>(null) }
+    var checkingUpdate by remember { mutableStateOf(false) }
     var clearCacheConfirm by remember { mutableStateOf(false) }
     var cacheSize by remember { mutableStateOf("…") }
     var boundEmail by remember { mutableStateOf<String?>(null) }
@@ -2426,170 +2774,190 @@ internal fun QumiSettingsScreen(
             emailCooldown--
         }
     }
-    if (showEmailDialog) AlertDialog(
-        onDismissRequest = { if (!emailBusy) showEmailDialog = false },
-        title = { Text("绑定邮箱", color = QumiText) },
-        text = {
-            if (boundEmail != null) Text("当前绑定：$boundEmail", color = QumiSubtle)
-            else Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(emailDraft, { emailDraft = it.trim().take(254); emailError = null },
-                    label = { Text("邮箱地址") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth())
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(emailCode, { emailCode = it.filter(Char::isDigit).take(6); emailError = null },
-                        label = { Text("验证码") }, singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
-                    TextButton(onClick = {
-                        scope.launch {
-                            emailBusy = true
-                            emailError = null
-                            try { api.sendEmailCode(emailDraft, "bind", token); emailCooldown = 60 }
-                            catch (cause: CancellationException) { throw cause }
-                            catch (cause: Exception) { emailError = cause.message ?: "发送失败" }
-                            finally { emailBusy = false }
-                        }
-                    }, enabled = !emailBusy && emailCooldown == 0 && emailDraft.contains('@')) {
-                        Text(if (emailCooldown > 0) "${emailCooldown}s" else "发送", color = QumiPurple)
+    if (showEmailDialog) {
+        QumiDialog(
+            title = "绑定邮箱",
+            onDismiss = { if (!emailBusy) showEmailDialog = false },
+            dismissEnabled = !emailBusy,
+            confirmLabel = if (boundEmail != null) "知道了" else "确认绑定",
+            confirmEnabled = boundEmail != null || (!emailBusy && emailCode.length == 6 && emailDraft.contains('@')),
+            dismissLabel = if (boundEmail == null) "取消" else null,
+            onConfirm = {
+                if (boundEmail != null) {
+                    showEmailDialog = false
+                } else {
+                    scope.launch {
+                        emailBusy = true
+                        emailError = null
+                        try {
+                            api.bindEmail(token, emailDraft, emailCode)
+                            boundEmail = emailDraft.lowercase()
+                            showEmailDialog = false
+                        } catch (cause: CancellationException) { throw cause }
+                        catch (cause: Exception) { emailError = cause.message ?: "绑定失败" }
+                        finally { emailBusy = false }
                     }
                 }
-                emailError?.let { Text(it, color = Color(0xFFB34366), fontSize = 13.sp) }
-            }
-        },
-        confirmButton = {
-            if (boundEmail != null) TextButton(onClick = { showEmailDialog = false }) { Text("知道了", color = QumiPurple) }
-            else TextButton(onClick = {
+            },
+            body = {
+                if (boundEmail != null) {
+                    Text("当前绑定：$boundEmail", color = LiveStyle.inkSecondary, fontSize = 14.sp)
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            emailDraft,
+                            { emailDraft = it.trim().take(254); emailError = null },
+                            label = { Text("邮箱地址") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(LiveStyle.radiusCard),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                emailCode,
+                                { emailCode = it.filter(Char::isDigit).take(6); emailError = null },
+                                label = { Text("验证码") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(LiveStyle.radiusCard),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                onClick = {
+                                    scope.launch {
+                                        emailBusy = true
+                                        emailError = null
+                                        try { api.sendEmailCode(emailDraft, "bind", token); emailCooldown = 60 }
+                                        catch (cause: CancellationException) { throw cause }
+                                        catch (cause: Exception) { emailError = cause.message ?: "发送失败" }
+                                        finally { emailBusy = false }
+                                    }
+                                },
+                                enabled = !emailBusy && emailCooldown == 0 && emailDraft.contains('@'),
+                            ) {
+                                Text(if (emailCooldown > 0) "${emailCooldown}s" else "发送", color = QumiPurple)
+                            }
+                        }
+                        emailError?.let { Text(it, color = Color(0xFFB34366), fontSize = 13.sp) }
+                    }
+                }
+            },
+        )
+    }
+    showInfo?.let { message ->
+        QumiDialog(
+            title = "版本检查",
+            message = message,
+            onDismiss = { showInfo = null },
+        )
+    }
+    if (clearCacheConfirm) {
+        QumiConfirmSheet(
+            title = "清除缓存",
+            message = "清除本机缓存文件（当前 $cacheSize），不会删除账号或聊天记录。",
+            confirmLabel = "确认清除",
+            destructive = true,
+            onDismiss = { clearCacheConfirm = false },
+            onConfirm = {
+                clearCacheConfirm = false
                 scope.launch {
-                    emailBusy = true
-                    emailError = null
-                    try {
-                        api.bindEmail(token, emailDraft, emailCode)
-                        boundEmail = emailDraft.lowercase()
-                        showEmailDialog = false
-                    } catch (cause: CancellationException) { throw cause }
-                    catch (cause: Exception) { emailError = cause.message ?: "绑定失败" }
-                    finally { emailBusy = false }
+                    withContext(Dispatchers.IO) { context.cacheDir.listFiles()?.forEach { it.deleteRecursively() } }
+                    cacheSize = "0 B"
                 }
-            }, enabled = !emailBusy && emailCode.length == 6 && emailDraft.contains('@')) { Text("确认绑定", color = QumiPurple) }
-        },
-        dismissButton = { if (boundEmail == null) TextButton(onClick = { showEmailDialog = false }, enabled = !emailBusy) { Text("取消", color = QumiSubtle) } },
-        containerColor = LiveStyle.dialogSurface,
-    )
-    showInfo?.let { title ->
-        AlertDialog(onDismissRequest = { showInfo = null }, title = { Text(title) }, text = { Text(if (title == "当前版本") "现场 ${BuildConfig.VERSION_NAME}" else "相关服务接口尚未接入。") }, confirmButton = { TextButton(onClick = { showInfo = null }) { Text("知道了") } })
+            },
+        )
     }
-    if (clearCacheConfirm) AlertDialog(
-        onDismissRequest = { clearCacheConfirm = false }, title = { Text("清除缓存") }, text = { Text("清除本机缓存文件，不会删除账号或聊天记录。") },
-        confirmButton = { TextButton(onClick = {
-            clearCacheConfirm = false
-            scope.launch {
-                withContext(Dispatchers.IO) { context.cacheDir.listFiles()?.forEach { it.deleteRecursively() } }
-                cacheSize = "0 B"
-            }
-        }) { Text("清除") } },
-        dismissButton = { TextButton(onClick = { clearCacheConfirm = false }) { Text("取消") } },
-    )
-    Column(Modifier.fillMaxSize().background(QumiPage)) {
-        Row(Modifier.fillMaxWidth().height(56.dp).background(Color.White), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) { Icon(Icons.Rounded.ArrowBack, "返回", tint = QumiText) }
-            Text("设置", Modifier.weight(1f), color = QumiText, fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-            Spacer(Modifier.width(48.dp))
-        }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item { QumiSettingsPageGroup {
-                QumiSettingsPageRow("账户与安全", Icons.Rounded.Lock, onClick = onChangePassword)
-                QumiSettingsPageRow("绑定邮箱", Icons.Rounded.Email, value = boundEmail) { showEmailDialog = true }
-            } }
-            item {
-                QumiSettingsPageGroup {
-                    QumiSettingsPageRow("当前版本", Icons.Rounded.Info, value = BuildConfig.VERSION_NAME, onClick = { showInfo = "当前版本" })
+    Column(Modifier.fillMaxSize().background(LiveStyle.canvas)) {
+        QumiScreenHeader("设置", onBack)
+        QumiResponsiveContainer(metrics.formMaxWidth, modifier = Modifier.weight(1f)) {
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = metrics.horizontalMargin, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item {
+                    QumiSettingsGroup {
+                        QumiSettingsRow("账户与安全", Icons.Rounded.Lock, onClick = onChangePassword)
+                        QumiDivider()
+                        QumiSettingsRow("绑定邮箱", Icons.Rounded.Email, value = boundEmail) { showEmailDialog = true }
+                    }
+                }
+                item {
+                    QumiSettingsGroup {
+                        // 点击当前版本行主动向服务端检查是否有新版本可用
+                        QumiSettingsRow(
+                            title = "检查更新",
+                            icon = Icons.Rounded.Info,
+                            value = if (checkingUpdate) "正在检查…" else "v${BuildConfig.VERSION_NAME}",
+                            showChevron = true,
+                            onClick = {
+                                if (checkingUpdate) return@QumiSettingsRow
+                                checkingUpdate = true
+                                scope.launch {
+                                    try {
+                                        val update = availableAppUpdate(context)
+                                        if (update != null) {
+                                            onShowAppUpdate(update)
+                                        } else {
+                                            showInfo = "当前已是最新版本（现场 v${BuildConfig.VERSION_NAME}）"
+                                        }
+                                    } catch (cause: CancellationException) {
+                                        throw cause
+                                    } catch (_: Exception) {
+                                        showInfo = "当前版本：现场 v${BuildConfig.VERSION_NAME}（暂未检测到新版本）"
+                                    } finally {
+                                        checkingUpdate = false
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
+                item {
+                    QumiSettingsGroup {
+                        QumiSettingsRow("清除缓存", Icons.Rounded.CleaningServices, value = cacheSize, showChevron = true) { clearCacheConfirm = true }
+                        QumiDivider()
+                        QumiSettingsRow("拉黑列表", Icons.Rounded.Shield) { onBlacklist() }
+                    }
+                }
+                item {
+                    QumiSettingsGroup {
+                        QumiSettingsRow("退出登录", Icons.Rounded.Logout, danger = true, onClick = onLogout)
+                    }
                 }
             }
-            item {
-                QumiSettingsPageGroup {
-                    QumiSettingsPageRow("清除缓存", Icons.Rounded.CleaningServices, value = cacheSize) { clearCacheConfirm = true }
-                    QumiSettingsPageRow("拉黑列表", Icons.Rounded.Shield) { onBlacklist() }
-                }
-            }
-            item {
-                Surface(Modifier.fillMaxWidth(), color = Color.White, shape = RoundedCornerShape(8.dp)) {
-                    QumiSettingsPageRow("退出登录", Icons.Rounded.Logout, danger = true, onClick = onLogout)
-                }
-            }
         }
-    }
-}
-
-@Composable
-private fun QumiSettingsPageGroup(content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Color.White)) { content() }
-}
-
-@Composable
-private fun QumiSettingsPageRow(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, value: String? = null, danger: Boolean = false, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().height(60.dp).clickable(onClick = onClick).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, contentDescription = null, tint = if (danger) LiveStyle.live else LiveStyle.muted, modifier = Modifier.size(20.dp))
-        Text(title, Modifier.weight(1f).padding(start = 12.dp), color = if (danger) LiveStyle.live else QumiText, fontSize = 16.sp)
-        value?.let { Text(it, color = QumiSubtle, fontSize = 14.sp) }
-        if (value == null || title == "清除缓存") Icon(Icons.Rounded.ChevronRight, null, tint = QumiSubtle, modifier = Modifier.size(20.dp))
-    }
-}
-
-@Composable
-private fun QumiSettingsPageToggle(title: String, checked: Boolean, onChecked: (Boolean) -> Unit, subtitle: String? = null) {
-    Row(Modifier.fillMaxWidth().height(if (subtitle == null) 60.dp else 76.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, color = QumiText, fontSize = 16.sp)
-            subtitle?.let { Text(it, color = QumiSubtle, fontSize = 12.sp) }
-        }
-        Switch(checked = checked, onCheckedChange = onChecked, colors = SwitchDefaults.colors(
-            checkedTrackColor = LiveStyle.teal,
-            uncheckedTrackColor = LiveStyle.raised,
-            uncheckedThumbColor = Color.White,
-            uncheckedBorderColor = LiveStyle.line,
-        ))
     }
 }
 
 @Composable
 private fun QumiPageTitle(title: String, onBack: () -> Unit, onRefresh: (() -> Unit)? = null) {
-    Row(Modifier.fillMaxWidth().height(56.dp).background(Color.White), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onBack) { Icon(Icons.Rounded.ArrowBack, contentDescription = "返回", tint = QumiText) }
-        Text(title, Modifier.weight(1f), color = QumiText, fontSize = 18.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontWeight = FontWeight.SemiBold)
-        if (onRefresh == null) Spacer(Modifier.width(48.dp)) else IconButton(onClick = onRefresh) { Icon(Icons.Rounded.Refresh, contentDescription = "刷新", tint = QumiText) }
-    }
+    QumiScreenHeader(title = title, onBack = onBack, onRefresh = onRefresh)
 }
 
 @Composable
-private fun QumiSettingsGroup(content: @Composable () -> Unit) {
-    Surface(Modifier.fillMaxWidth(), color = Color.White, shape = RoundedCornerShape(8.dp)) {
-        Column(Modifier.padding(horizontal = 14.dp)) { content() }
-    }
+private fun QumiSettingsGroup(content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().qumiCard(LiveStyle.radiusLarge).padding(horizontal = 16.dp)) { content() }
 }
 
 @Composable
-private fun QumiSettingsRow(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, value: String? = null, danger: Boolean = false, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().height(68.dp).clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, contentDescription = null, tint = if (danger) Color(0xFFE34C59) else Color(0xFF55565B), modifier = Modifier.size(23.dp))
-        Text(title, Modifier.weight(1f).padding(start = 12.dp), color = if (danger) Color(0xFFE34C59) else QumiText, fontSize = 17.sp)
-        value?.let { Text(it, color = Color(0xFFB0B2B8), fontSize = 15.sp) }
-        if (value == null) Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Color(0xFFD1D2D6), modifier = Modifier.size(21.dp))
-    }
-}
-
-@Composable
-private fun QumiSettingsToggle(title: String, checked: Boolean, onChecked: (Boolean) -> Unit, subtitle: String? = null) {
-    Row(Modifier.fillMaxWidth().height(if (subtitle == null) 68.dp else 82.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, color = QumiText, fontSize = 17.sp)
-            subtitle?.let { Text(it, color = Color(0xFFB0B2B8), fontSize = 12.sp) }
-        }
-        Switch(checked = checked, onCheckedChange = onChecked, colors = SwitchDefaults.colors(
-            checkedTrackColor = LiveStyle.teal,
-            uncheckedTrackColor = LiveStyle.raised,
-            uncheckedThumbColor = Color.White,
-            uncheckedBorderColor = LiveStyle.line,
-        ))
+private fun QumiSettingsRow(
+    title: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    value: String? = null,
+    danger: Boolean = false,
+    showChevron: Boolean = value == null,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().height(58.dp).qumiPressClickable(onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = if (danger) LiveStyle.live else LiveStyle.inkSecondary, modifier = Modifier.size(20.dp))
+        Text(title, Modifier.weight(1f).padding(start = 12.dp), color = if (danger) LiveStyle.live else LiveStyle.ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        value?.let { Text(it, color = LiveStyle.muted, fontSize = 14.sp, modifier = Modifier.padding(end = if (showChevron) 4.dp else 0.dp)) }
+        if (showChevron) Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = LiveStyle.muted, modifier = Modifier.size(18.dp))
     }
 }
 

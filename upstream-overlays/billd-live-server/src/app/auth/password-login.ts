@@ -19,8 +19,7 @@ export async function passwordLogin(ctx, next) {
   const token = await sequelize.transaction(async transaction => {
     const user: any = username !== undefined
       ? await User.findOne({ where: where(literal('BINARY username'), username), attributes: ['id', 'password', 'status'], transaction, lock: transaction.LOCK.UPDATE })
-      : await User.findOne({ where: { public_id: Number(id) }, attributes: ['id', 'password', 'status'], transaction, lock: transaction.LOCK.UPDATE })
-        || await User.findOne({ where: { id: Number(id) }, attributes: ['id', 'password', 'status'], transaction, lock: transaction.LOCK.UPDATE });
+      : await User.findOne({ where: { id: Number(id) }, attributes: ['id', 'password', 'status'], transaction, lock: transaction.LOCK.UPDATE });
     if (!user || !await verifyPassword(password, user.password)) throw new CustomError('账号或密码错误', 400, 400);
     if (user.status === 2) throw new CustomError('账号已禁用，请联系平台处理', 403, 403);
     const issued = signJwt({ userInfo: { id: Number(user.id) }, exp: 24 });

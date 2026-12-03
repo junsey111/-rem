@@ -10,7 +10,12 @@ android {
     namespace = "cn.liveroom.app"
     compileSdk = 35
 
-    val backendHost = providers.gradleProperty("backendHost").orElse("10.0.2.2").get()
+    val backendHost = providers.gradleProperty("backendHost").orNull
+    val defaultPublicHost = "xianchang.online"
+    // 默认走 http://xianchang.online；服务端启用 443 SSL 后可传 -PpublicScheme=https 或修改此处默认值切换 HTTPS
+    val publicScheme = providers.gradleProperty("publicScheme").orElse("http").get()
+    val publicWsScheme = if (publicScheme == "https") "wss" else "ws"
+    val effectiveHost = backendHost ?: defaultPublicHost
     val billdPort = providers.gradleProperty("billdPort").orElse("4300").get()
     val srsApiPort = providers.gradleProperty("srsApiPort").orElse("1985").get()
     val srsPlaybackPort = providers.gradleProperty("srsPlaybackPort").orElse("8088").get()
@@ -18,10 +23,43 @@ android {
     val livekitPort = providers.gradleProperty("livekitPort").orElse("7880").get()
     val openImApiPort = providers.gradleProperty("openImApiPort").orElse("10002").get()
     val openImWsPort = providers.gradleProperty("openImWsPort").orElse("10001").get()
-    val updateHost = providers.gradleProperty("updateHost").orElse(backendHost).get()
-    val updatePort = providers.gradleProperty("updatePort").orElse("4310").get()
-    val appVersionCode = providers.gradleProperty("appVersionCode").orElse("1").get().toInt()
-    val appVersionName = providers.gradleProperty("appVersionName").orElse("0.1.0").get()
+    val updateHost = providers.gradleProperty("updateHost").orElse(effectiveHost).get()
+    val updatePort = providers.gradleProperty("updatePort").orNull
+
+    // 默认接入新域名 xianchang.online；API 使用 /backend 前缀以避开新服 Nginx 对 /live/* 的媒体网关劫持
+    val billdApiUrl = providers.gradleProperty("billdApiUrl").orElse(
+        if (backendHost != null) "http://$backendHost:$billdPort" else "$publicScheme://$defaultPublicHost/backend"
+    ).get()
+    val srsUrl = providers.gradleProperty("srsUrl").orElse(
+        if (backendHost != null) "http://$backendHost:$srsApiPort" else "$publicScheme://$defaultPublicHost"
+    ).get()
+    val srsPlaybackUrl = providers.gradleProperty("srsPlaybackUrl").orElse(
+        if (backendHost != null) "http://$backendHost:$srsPlaybackPort" else "$publicScheme://$defaultPublicHost"
+    ).get()
+    val srsRtmpUrl = providers.gradleProperty("srsRtmpUrl").orElse(
+        if (backendHost != null) "rtmp://$backendHost:$srsRtmpPort" else "rtmp://$defaultPublicHost:$srsRtmpPort"
+    ).get()
+    val livekitUrl = providers.gradleProperty("livekitUrl").orElse(
+        if (backendHost != null) "ws://$backendHost:$livekitPort" else "$publicWsScheme://$defaultPublicHost/livekit"
+    ).get()
+    val openImApiUrl = providers.gradleProperty("openImApiUrl").orElse(
+        if (backendHost != null) "http://$backendHost:$openImApiPort" else "$publicScheme://$defaultPublicHost/im-api"
+    ).get()
+    val openImWsUrl = providers.gradleProperty("openImWsUrl").orElse(
+        if (backendHost != null) "ws://$backendHost:$openImWsPort" else "$publicWsScheme://$defaultPublicHost/im-ws"
+    ).get()
+    // 新服未开放 4310 端口，默认从站点根路径 /version.json 拉取更新清单；传入 backendHost 或 updatePort 时保持端口拼接兼容
+    val appUpdateUrl = providers.gradleProperty("appUpdateUrl").orElse(
+        when {
+            updatePort != null -> "http://$updateHost:$updatePort/version.json"
+            backendHost != null -> "http://$updateHost:4310/version.json"
+            else -> "$publicScheme://$updateHost/version.json"
+        }
+    ).get()
+
+    // 默认版本号高于旧线上版本 2026111503，避免覆盖安装冲突或启动后被旧版更新包回退
+    val appVersionCode = providers.gradleProperty("appVersionCode").orElse("2026112401").get().toInt()
+    val appVersionName = providers.gradleProperty("appVersionName").orElse("0.1.0-xianchang-20261124").get()
     val previewQumiLogin = providers.gradleProperty("previewQumiLogin").orElse("false").get().toBoolean()
     val firebaseApiKey = providers.gradleProperty("firebaseApiKey").orElse("").get()
     val firebaseAppId = providers.gradleProperty("firebaseAppId").orElse("").get()
@@ -40,16 +78,15 @@ android {
         versionCode = appVersionCode
         versionName = appVersionName
         testInstrumentationRunner = providers.gradleProperty("deviceCheckRunner").orElse("cn.liveroom.app.BeautyDeviceCheck").get()
-        buildConfigField("String", "SRS_URL", "\"http://$backendHost:$srsApiPort\"")
-        buildConfigField("String", "BILLD_API_URL", "\"http://$backendHost:$billdPort\"")
-        buildConfigField("String", "SRS_PLAYBACK_URL", "\"http://$backendHost:$srsPlaybackPort\"")
-        buildConfigField("String", "SRS_RTMP_URL", "\"rtmp://$backendHost:$srsRtmpPort\"")
-        // LiveKit the phone can reach. Emulator default 10.0.2.2:7880; VMware uses -PlivekitPort=17880.
-        // 1v1 private calls dial this URL. The token still comes from Billd and does not include the API secret.
-        buildConfigField("String", "LIVEKIT_URL", "\"ws://$backendHost:$livekitPort\"")
-        buildConfigField("String", "OPENIM_API_URL", "\"http://$backendHost:$openImApiPort\"")
-        buildConfigField("String", "OPENIM_WS_URL", "\"ws://$backendHost:$openImWsPort\"")
-        buildConfigField("String", "APP_UPDATE_URL", "\"http://$updateHost:$updatePort/version.json\"")
+        buildConfigField("String", "SRS_URL", buildConfigString(srsUrl))
+        buildConfigField("String", "BILLD_API_URL", buildConfigString(billdApiUrl))
+        buildConfigField("String", "SRS_PLAYBACK_URL", buildConfigString(srsPlaybackUrl))
+        buildConfigField("String", "SRS_RTMP_URL", buildConfigString(srsRtmpUrl))
+        // 直播连麦/PK 与 1v1 私信通话共用的 LiveKit 信令入口；1v1 通话凭证仍由主站下发，客户端不内置密钥。
+        buildConfigField("String", "LIVEKIT_URL", buildConfigString(livekitUrl))
+        buildConfigField("String", "OPENIM_API_URL", buildConfigString(openImApiUrl))
+        buildConfigField("String", "OPENIM_WS_URL", buildConfigString(openImWsUrl))
+        buildConfigField("String", "APP_UPDATE_URL", buildConfigString(appUpdateUrl))
         buildConfigField("boolean", "PREVIEW_QUMI_LOGIN", previewQumiLogin.toString())
         buildConfigField("String", "FIREBASE_API_KEY", buildConfigString(firebaseApiKey))
         buildConfigField("String", "FIREBASE_APP_ID", buildConfigString(firebaseAppId))

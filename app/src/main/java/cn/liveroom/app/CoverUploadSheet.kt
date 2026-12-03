@@ -1,6 +1,11 @@
 package cn.liveroom.app
 
+import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -29,6 +34,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -42,8 +48,7 @@ fun ProfileCoverUploadSheet(session:UserSession,api:LivePlatformApi,onDismiss:()
  val picker=rememberLauncherForActivityResult(ActivityResultContracts.GetContent()){uri->if(uri!=null)scope.launch{
   busy=true;message=null;uploaded=false
   try{
-   val bytes=withContext(Dispatchers.IO){context.contentResolver.openInputStream(uri)?.use{it.readBytesLimited(3*1024*1024+1)} ?: error("无法读取所选图片")}
-   require(bytes.size <= 3*1024*1024) { "图片不能超过 3MB" }
+   val bytes=withContext(Dispatchers.IO){prepareCoverUploadBytes(context,uri)}
    api.uploadProfileCover(session.token,bytes);message="个人主页背景已保存";uploaded=true;revision++
   }catch(e:CancellationException){throw e}catch(e:Exception){message=e.message?:"上传失败，请重试"}finally{busy=false}
  }}
@@ -103,13 +108,115 @@ internal fun java.io.InputStream.readBytesLimited(limit:Int):ByteArray{
  while(output.size()<limit){val n=read(buffer,0,minOf(buffer.size,limit-output.size()));if(n<0)break;output.write(buffer,0,n)}
  return output.toByteArray()
 }
+
+/**
+ * 将相册选择的图片解码、按最长边等比缩放并重编码为静态 JPEG。
+ * 控制最终大小在 [maxBytes] 以内，既兼容 HEIC/大图，也避免超过反向代理或服务端请求体限制。
+ */
+internal fun prepareCoverUploadBytes(
+ context: Context,
+ uri: Uri,
+ maxDimension: Int = 1280,
+ maxBytes: Int = 900 * 1024,
+): ByteArray {
+ val mimeType = context.contentResolver.getType(uri)?.lowercase().orEmpty()
+ require(mimeType != "image/svg+xml") { "仅支持静态 JPG、PNG、WebP 或相册照片" }
+
+ var bitmap = decodeScaledBitmap(context, uri, maxDimension)
+ try {
+  // 优先直接按清晰度递减尝试 JPEG 压缩
+  val qualities = intArrayOf(88, 78, 68, 56, 44)
+  for (round in 0..2) {
+   for (quality in qualities) {
+    val stream = ByteArrayOutputStream()
+    check(bitmap.compress(Bitmap.CompressFormat.JPEG, quality, stream)) { "图片编码失败，请换一张图片" }
+    val bytes = stream.toByteArray()
+    if (bytes.isNotEmpty() && bytes.size <= maxBytes) return bytes
+   }
+   // 若分辨率仍偏大导致无法压入目标体积，按 75% 缩小宽高后再压缩
+   val nextW = (bitmap.width * 3 / 4).coerceAtLeast(1)
+   val nextH = (bitmap.height * 3 / 4).coerceAtLeast(1)
+   if (nextW == bitmap.width && nextH == bitmap.height) break
+   val shrunk = Bitmap.createScaledBitmap(bitmap, nextW, nextH, true)
+   if (shrunk !== bitmap) {
+    bitmap.recycle()
+    bitmap = shrunk
+   }
+  }
+  error("图片体积过大，请换一张清晰度适中的图片")
+ } finally {
+  if (!bitmap.isRecycled) bitmap.recycle()
+ }
+}
+
+private fun decodeScaledBitmap(context: Context, uri: Uri, maxDimension: Int): Bitmap {
+ val decoded = if (Build.VERSION.SDK_INT >= 28) {
+  runCatching {
+   val source = ImageDecoder.createSource(context.contentResolver, uri)
+   ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+    val w = info.size.width
+    val h = info.size.height
+    require(w > 0 && h > 0 && w.toLong() * h <= 100_000_000L) { "图片尺寸异常或无法读取" }
+    val longest = maxOf(w, h)
+    if (longest > maxDimension) {
+     val scale = maxDimension.toFloat() / longest.toFloat()
+     decoder.setTargetSize(
+      (w * scale).toInt().coerceAtLeast(1),
+      (h * scale).toInt().coerceAtLeast(1),
+     )
+    }
+    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+   }
+  }.getOrElse { failure ->
+   if (failure is IllegalArgumentException) throw failure
+   throw IllegalStateException("图片无法读取或格式不支持，请换一张照片", failure)
+  }
+ } else {
+  val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+  context.contentResolver.openInputStream(uri)?.use {
+   BitmapFactory.decodeStream(it, null, bounds)
+  } ?: error("无法读取所选图片")
+  require(bounds.outWidth > 0 && bounds.outHeight > 0 && bounds.outWidth.toLong() * bounds.outHeight <= 100_000_000L) {
+   "图片无法读取或尺寸过大，请换一张图片"
+  }
+  var sampleSize = 1
+  val longest = maxOf(bounds.outWidth, bounds.outHeight)
+  while (longest / sampleSize > maxDimension * 2) sampleSize *= 2
+  val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+  context.contentResolver.openInputStream(uri)?.use {
+   BitmapFactory.decodeStream(it, null, opts)
+  } ?: error("图片解码失败，请换一张图片")
+ }
+
+ val currentLongest = maxOf(decoded.width, decoded.height)
+ if (currentLongest <= maxDimension) return decoded
+ val scale = maxDimension.toFloat() / currentLongest.toFloat()
+ val targetW = (decoded.width * scale).toInt().coerceAtLeast(1)
+ val targetH = (decoded.height * scale).toInt().coerceAtLeast(1)
+ val scaled = Bitmap.createScaledBitmap(decoded, targetW, targetH, true)
+ if (scaled !== decoded) decoded.recycle()
+ return scaled
+}
+
 @Composable
-fun LiveCoverImage(path:String,onLoaded:((Boolean)->Unit)?=null){
- var bitmap by remember(path){mutableStateOf<android.graphics.Bitmap?>(null)}
- LaunchedEffect(path){val loaded=withContext(Dispatchers.IO){runCatching{
+fun LiveCoverImage(path:String,revision:Int=0,onLoaded:((Boolean)->Unit)?=null){
+ // 仅在路径切换时清空旧图，同一路径更换封面重新加载时不闪烁回占位图
+ var bitmap by remember(path){mutableStateOf<Bitmap?>(null)}
+ LaunchedEffect(path,revision){val loaded=withContext(Dispatchers.IO){runCatching{
   require(path.matches(Regex("/live/covers/[1-9][0-9]{0,9}")))
-  val connection=URL(BuildConfig.BILLD_API_URL.trimEnd('/')+path).openConnection() as HttpURLConnection
-  try{connection.connectTimeout=5000;connection.readTimeout=5000;connection.instanceFollowRedirects=false;check(connection.responseCode==200);val bytes=connection.inputStream.use{it.readBytesLimited(2*1024*1024+1)};check(bytes.size<=2*1024*1024);BitmapFactory.decodeByteArray(bytes,0,bytes.size)}finally{connection.disconnect()}
- }.getOrNull()};bitmap=loaded;onLoaded?.invoke(loaded!=null)}
+  val suffix=if(revision>0)"?v=$revision" else ""
+  val connection=URL(BuildConfig.BILLD_API_URL.trimEnd('/')+path+suffix).openConnection() as HttpURLConnection
+  try{
+   connection.connectTimeout=5000
+   connection.readTimeout=5000
+   connection.instanceFollowRedirects=false
+   connection.useCaches=false
+   if(revision>0)connection.setRequestProperty("Cache-Control","no-cache")
+   check(connection.responseCode==200)
+   val bytes=connection.inputStream.use{it.readBytesLimited(2*1024*1024+1)}
+   check(bytes.size<=2*1024*1024)
+   BitmapFactory.decodeByteArray(bytes,0,bytes.size)
+  }finally{connection.disconnect()}
+ }.getOrNull()};if(loaded!=null||revision==0)bitmap=loaded;onLoaded?.invoke(loaded!=null)}
  bitmap?.let{Image(it.asImageBitmap(),contentDescription=null,contentScale=ContentScale.Crop,modifier=Modifier.fillMaxSize())}
 }

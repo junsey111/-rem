@@ -35,7 +35,12 @@ class OpenImGateway(private val context: Context) {
     val messageVersion = _messageVersion.asStateFlow()
 
     suspend fun login(credentials: OpenImCredentials): String = loginMutex.withLock { withContext(Dispatchers.IO) {
-        val dataDir = java.io.File(context.filesDir, "openim")
+        // 按服务主机名隔离 OpenIM 本地数据库目录，避免跨服覆盖安装复用旧服同步位点
+        val hostTag = runCatching { java.net.URI(credentials.apiUrl.trim()).host }
+            .getOrNull()
+            ?.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            ?.takeIf { it.isNotBlank() }
+        val dataDir = java.io.File(context.filesDir, if (hostTag != null) "openim_$hostTag" else "openim")
         val logDir = java.io.File(dataDir, "logs")
         check(dataDir.mkdirs() || dataDir.isDirectory) { "无法创建 OpenIM 数据目录" }
         check(logDir.mkdirs() || logDir.isDirectory) { "无法创建 OpenIM 日志目录" }

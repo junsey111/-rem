@@ -1,4 +1,5 @@
 import Router from 'koa-router';
+import fs from 'fs';
 import { requireOperations } from '@/app/auth/operations';
 import successHandler from '@/app/handler/success-handle';
 import { CustomError } from '@/model/customError.model';
@@ -6,6 +7,7 @@ import { Moment, MomentMedia } from '@/model/moment.model';
 import MomentReview, { MomentReviewAction } from '@/model/momentReview.model';
 import sequelize from '@/config/mysql';
 import { momentReviewFields } from '@/service/moment-review';
+import { momentMediaPath, statMomentMedia } from '@/service/moment-media';
 
 const router = new Router({ prefix: '/operations/moments' });
 const validId = (id: string) => /^[1-9][0-9]{0,19}$/.test(id);
@@ -13,12 +15,15 @@ const validId = (id: string) => /^[1-9][0-9]{0,19}$/.test(id);
 router.get('/:id/media', async ctx => {
   await requireOperations(ctx);
   if (!validId(ctx.params.id) || !await Moment.findByPk(ctx.params.id)) throw new CustomError('动态不存在', 404, 404);
-  const media: any = await MomentMedia.findByPk(ctx.params.id);
+  const media: any = await MomentMedia.findOne({ where: { moment_id: ctx.params.id }, order: [['id', 'DESC']] });
   if (!media) throw new CustomError('原图片或视频已不存在', 404, 404);
+  const file = momentMediaPath(String(media.storage_name));
+  const size = (await statMomentMedia(String(media.storage_name))).size;
   ctx.type = media.content_type;
   ctx.set('Cache-Control', 'private, no-store');
   ctx.set('X-Content-Type-Options', 'nosniff');
-  ctx.body = media.bytes;
+  ctx.set('Content-Length', String(size));
+  ctx.body = fs.createReadStream(file);
 });
 
 router.get('/:id/reviews', async ctx => {

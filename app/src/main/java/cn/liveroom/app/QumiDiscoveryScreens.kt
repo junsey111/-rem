@@ -18,10 +18,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
-import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Favorite
@@ -119,95 +117,182 @@ internal fun QumiFriendsScreen(
             followingLoadingMore = false
         }
     }
+    val metrics = rememberQumiLayoutMetrics()
     Column(Modifier.fillMaxSize().background(DiscoveryCanvas)) {
-        Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 8.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (section == 0) "推荐" else if (section == 1) "交友" else "专属", Modifier.weight(1f), color = DiscoveryInk, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-            if (section == 0) TextButton(onClick = { showFilter = true }) {
-                Icon(Icons.Rounded.Tune, null, tint = DiscoveryInk)
-                Spacer(Modifier.width(5.dp)); Text("筛选", color = DiscoveryInk, fontSize = 16.sp)
-            }
-            IconButton(onClick = onSearch) { Icon(Icons.Rounded.Search, "搜索用户", tint = DiscoveryInk) }
-        }
-        if (section != 2 && filter == 1) Text("同城推荐 · 只展示已填写地区的用户", Modifier.padding(horizontal = 20.dp, vertical = 4.dp), color = DiscoveryMuted, fontSize = 12.sp)
-        Image(painterResource(R.drawable.qumi_home_banner), "平台活动", contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).height(132.dp).clip(RoundedCornerShape(14.dp)))
-        when {
-            loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = DiscoveryPurple) }
-            error != null && (section != 2 || followingUsers.isEmpty()) -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { TextButton(onClick = { reload++ }) { Text("${error} · 点击重试") } }
-            section == 2 && followingUsers.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Rounded.FavoriteBorder, null, tint = LiveStyle.muted, modifier = Modifier.size(46.dp))
-                    Text("还没有关注的人", Modifier.padding(top = 12.dp), color = DiscoveryInk, fontSize = 17.sp)
-                    Text("关注用户后，他们会显示在这里", Modifier.padding(top = 6.dp), color = DiscoveryMuted, fontSize = 13.sp)
+        QumiResponsiveContainer(metrics.feedMaxWidth, modifier = Modifier.weight(1f)) {
+            Column(Modifier.fillMaxSize()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = metrics.horizontalMargin, end = 8.dp, top = 6.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        if (section == 0) "推荐" else if (section == 1) "交友" else "专属",
+                        Modifier.weight(1f),
+                        color = DiscoveryInk,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    if (section == 0) TextButton(onClick = { showFilter = true }) {
+                        Icon(Icons.Rounded.Tune, null, tint = DiscoveryInk, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("筛选", color = DiscoveryInk, fontSize = 15.sp)
+                    }
+                    IconButton(onClick = onSearch) { Icon(Icons.Rounded.Search, "搜索用户", tint = DiscoveryInk) }
                 }
-            }
-            section == 2 -> LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(QumiGrid.itemGap)) {
-                items(followingUsers, key = { it.id }) { user ->
-                    Row(Modifier.fillMaxWidth().padding(vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(48.dp).clip(CircleShape).background(LiveStyle.accentSoft), contentAlignment = Alignment.Center) {
-                            Text(user.username.take(1), color = DiscoveryPurple, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                if (section != 2 && filter == 1) {
+                    Text(
+                        "同城推荐 · 只展示已填写地区的用户",
+                        Modifier.padding(horizontal = metrics.horizontalMargin, vertical = 4.dp),
+                        color = DiscoveryMuted,
+                        fontSize = 12.sp,
+                    )
+                }
+                QumiPullToRefreshBox(
+                    isRefreshing = loading,
+                    onRefresh = { reload++ },
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                ) {
+                    LazyColumn(
+                        Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = metrics.horizontalMargin, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        item {
+                            Image(
+                                painterResource(R.drawable.qumi_home_banner),
+                                "平台活动",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxWidth().height(132.dp).clip(RoundedCornerShape(LiveStyle.radiusLarge)),
+                            )
                         }
-                        Column(Modifier.weight(1f).padding(start = 12.dp).clickable { onOpenUser(user.id.toString(), user.username) }) {
-                            Text(user.username, color = DiscoveryInk, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                            Text("ID ${user.id}", color = DiscoveryMuted, fontSize = 12.sp)
-                        }
-                        TextButton(onClick = { onMessageUser(user.id.toString(), user.username) }) { Text("私信") }
-                        TextButton(enabled = unfollowingId == null, onClick = {
-                            unfollowingId = user.id
-                            scope.launch {
-                                runCatching { api.setFollowing(token, user.id, false) }
-                                    .onSuccess { followingUsers = followingUsers.filterNot { it.id == user.id } }
-                                    .onFailure { error = it.message ?: "取消关注失败，请重试" }
-                                unfollowingId = null
+                        when {
+                            loading && (if (section == 2) followingUsers.isEmpty() else users.isEmpty()) -> item {
+                                QumiListSkeleton(count = 4)
                             }
-                        }) { Text(if (unfollowingId == user.id) "处理中" else "已关注", color = DiscoveryPurple) }
-                    }
-                    HorizontalDivider(color = Color(0xFFF1F1F4))
-                }
-                if (error != null) item {
-                    TextButton(onClick = { loadFollowingMore() }, modifier = Modifier.fillMaxWidth()) { Text("${error} · 点击重试") }
-                } else if (followingCursor.isNotBlank()) item {
-                    TextButton(enabled = !followingLoadingMore, onClick = { loadFollowingMore() }, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (followingLoadingMore) "正在加载…" else "加载更多")
-                    }
-                }
-            }
-            users.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Rounded.FavoriteBorder, null, tint = LiveStyle.muted, modifier = Modifier.size(46.dp))
-                    Text("暂时没有可推荐的用户", Modifier.padding(top = 12.dp), color = DiscoveryInk, fontSize = 17.sp)
-                    OutlinedButton(onClick = onSearch, modifier = Modifier.padding(top = 10.dp)) { Text("按 ID 或昵称搜索") }
-                }
-            }
-            else -> LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(QumiGrid.itemGap)) {
-                items(users, key = { it.id }) { user ->
-                    Row(Modifier.fillMaxWidth().clickable { onOpenUser(user.id.toString(), user.username) }.padding(vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(48.dp).clip(CircleShape).background(LiveStyle.accentSoft), contentAlignment = Alignment.Center) {
-                            Text(user.username.take(1), color = DiscoveryPurple, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                            Text(user.username, color = DiscoveryInk, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                            Text("ID ${user.id}${user.description?.let { " · $it" } ?: ""}", color = DiscoveryMuted, fontSize = 12.sp, maxLines = 1)
-                        }
-                        TextButton(enabled = followBusyId == null, onClick = {
-                            followBusyId = user.id
-                            scope.launch {
-                                runCatching { api.setFollowing(token, user.id, !user.isFollowing) }
-                                    .onSuccess { users = users.map { if (it.id == user.id) it.copy(isFollowing = !user.isFollowing) else it } }
-                                    .onFailure { error = it.message ?: "关注失败，请重试" }
-                                followBusyId = null
+                            error != null && (section != 2 || followingUsers.isEmpty()) -> item {
+                                QumiStatusCard(
+                                    icon = Icons.Rounded.FavoriteBorder,
+                                    title = "用户加载失败",
+                                    subtitle = error!!,
+                                    actionLabel = "点击重试",
+                                    onAction = { reload++ },
+                                    modifier = Modifier.padding(top = 18.dp),
+                                )
                             }
-                        }) { Text(if (followBusyId == user.id) "处理中" else if (user.isFollowing) "已关注" else "关注", color = DiscoveryPurple) }
-                        TextButton(onClick = { onMessageUser(user.id.toString(), user.username) }) { Text("私信") }
-                        TextButton(onClick = { onBlockUser(user.id) }) { Text("屏蔽", color = DiscoveryMuted) }
+                            section == 2 && followingUsers.isEmpty() -> item {
+                                QumiStatusCard(
+                                    icon = Icons.Rounded.FavoriteBorder,
+                                    title = "还没有关注的人",
+                                    subtitle = "关注用户后，他们会显示在这里",
+                                    modifier = Modifier.padding(top = 18.dp),
+                                )
+                            }
+                            section == 2 -> {
+                                items(followingUsers, key = { it.id }) { user ->
+                                    Row(
+                                        Modifier.fillMaxWidth().qumiCard(LiveStyle.radiusCard).padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Box(
+                                            Modifier.size(46.dp).clip(CircleShape).background(LiveStyle.accentSoft),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(user.username.take(1), color = DiscoveryPurple, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                        Column(
+                                            Modifier.weight(1f).padding(start = 12.dp)
+                                                .qumiPressClickable { onOpenUser(user.id.toString(), user.username) },
+                                        ) {
+                                            Text(user.username, color = DiscoveryInk, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                            Text("ID ${user.id}", color = DiscoveryMuted, fontSize = 12.sp)
+                                        }
+                                        TextButton(onClick = { onMessageUser(user.id.toString(), user.username) }) { Text("私信") }
+                                        TextButton(
+                                            enabled = unfollowingId == null,
+                                            onClick = {
+                                                unfollowingId = user.id
+                                                scope.launch {
+                                                    runCatching { api.setFollowing(token, user.id, false) }
+                                                        .onSuccess { followingUsers = followingUsers.filterNot { it.id == user.id } }
+                                                        .onFailure { error = it.message ?: "取消关注失败，请重试" }
+                                                    unfollowingId = null
+                                                }
+                                            },
+                                        ) { Text(if (unfollowingId == user.id) "处理中" else "已关注", color = DiscoveryPurple) }
+                                    }
+                                }
+                                if (error != null) item {
+                                    TextButton(onClick = { loadFollowingMore() }, modifier = Modifier.fillMaxWidth()) { Text("${error} · 点击重试") }
+                                } else if (followingCursor.isNotBlank()) item {
+                                    TextButton(enabled = !followingLoadingMore, onClick = { loadFollowingMore() }, modifier = Modifier.fillMaxWidth()) {
+                                        Text(if (followingLoadingMore) "正在加载…" else "加载更多")
+                                    }
+                                }
+                            }
+                            users.isEmpty() -> item {
+                                QumiStatusCard(
+                                    icon = Icons.Rounded.FavoriteBorder,
+                                    title = "暂时没有可推荐的用户",
+                                    subtitle = "你可以按现场号或昵称搜索想认识的人",
+                                    actionLabel = "按 ID 或昵称搜索",
+                                    onAction = onSearch,
+                                    modifier = Modifier.padding(top = 18.dp),
+                                )
+                            }
+                            else -> items(users, key = { it.id }) { user ->
+                                Row(
+                                    Modifier.fillMaxWidth().qumiCard(LiveStyle.radiusCard)
+                                        .qumiPressClickable { onOpenUser(user.id.toString(), user.username) }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(
+                                        Modifier.size(46.dp).clip(CircleShape).background(LiveStyle.accentSoft),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(user.username.take(1), color = DiscoveryPurple, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                                        Text(user.username, color = DiscoveryInk, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            "ID ${user.id}${user.description?.let { " · $it" } ?: ""}",
+                                            color = DiscoveryMuted,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                    TextButton(
+                                        enabled = followBusyId == null,
+                                        onClick = {
+                                            followBusyId = user.id
+                                            scope.launch {
+                                                runCatching { api.setFollowing(token, user.id, !user.isFollowing) }
+                                                    .onSuccess { users = users.map { if (it.id == user.id) it.copy(isFollowing = !user.isFollowing) else it } }
+                                                    .onFailure { error = it.message ?: "关注失败，请重试" }
+                                                followBusyId = null
+                                            }
+                                        },
+                                    ) { Text(if (followBusyId == user.id) "处理中" else if (user.isFollowing) "已关注" else "关注", color = DiscoveryPurple) }
+                                    TextButton(onClick = { onMessageUser(user.id.toString(), user.username) }) { Text("私信") }
+                                    TextButton(onClick = { onBlockUser(user.id) }) { Text("屏蔽", color = DiscoveryMuted) }
+                                }
+                            }
+                        }
                     }
-                    HorizontalDivider(color = Color(0xFFF1F1F4))
                 }
             }
         }
     }
-    if (showFilter) ModalBottomSheet(onDismissRequest = { showFilter = false }, containerColor = LiveStyle.sheetSurface) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+    if (showFilter) ModalBottomSheet(
+        onDismissRequest = { showFilter = false },
+        containerColor = LiveStyle.sheetSurface,
+        shape = RoundedCornerShape(topStart = LiveStyle.radiusSheet, topEnd = LiveStyle.radiusSheet),
+    ) {
+        Column(
+            Modifier.widthIn(max = 580.dp).fillMaxWidth().navigationBarsPadding()
+                .verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(13.dp),
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("筛选", Modifier.weight(1f), color = DiscoveryInk, fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
                 TextButton(onClick = { gender = 0; age = 0; region = 0; appliedGender = 0; appliedAge = 0; appliedRegion = 0; reload++; showFilter = false }) { Text("重置") }
@@ -310,118 +395,217 @@ internal fun QumiMomentsScreen(token: String, currentUserId: Long,
         })
         return
     }
-    BoxWithConstraints(Modifier.fillMaxSize().background(Color.White)) {
-      Box(Modifier.fillMaxWidth().height(250.dp)
-          .background(Brush.horizontalGradient(listOf(Color(0xFFE3DDFF), Color(0xFFD7E9FF))))
-          .background(Brush.verticalGradient(listOf(Color.Transparent, Color.White))))
+    val metrics = rememberQumiLayoutMetrics()
+    BoxWithConstraints(Modifier.fillMaxSize().background(DiscoveryCanvas)) {
+      Box(Modifier.fillMaxWidth().height(230.dp).background(LiveStyle.headerAuroraBrush))
       val density = LocalDensity.current
       val widthPx = with(density) { maxWidth.toPx() }
       val heightPx = with(density) { maxHeight.toPx() }
-      val buttonPx = with(density) { 42.dp.toPx() }
+      val buttonPx = with(density) { 48.dp.toPx() }
       val edgePx = with(density) { 18.dp.toPx() }
       var buttonX by remember(widthPx, heightPx) { mutableFloatStateOf((widthPx - buttonPx - edgePx).coerceAtLeast(edgePx)) }
       var buttonY by remember(widthPx, heightPx) { mutableFloatStateOf((heightPx - buttonPx - edgePx).coerceAtLeast(edgePx)) }
       Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().height(58.dp), verticalAlignment = Alignment.CenterVertically) {
-            listOf("全部", "关注").forEachIndexed { index, label ->
-                val selected = following == (index == 1)
-                Column(Modifier.clickable { following = index == 1 }.padding(start = if (index == 0) 24.dp else 26.dp, end = 10.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(label, color = if (selected) DiscoveryInk else DiscoveryMuted, fontSize = 17.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
-                    Spacer(Modifier.padding(top = 4.dp).width(26.dp).height(3.dp).clip(CircleShape)
-                        .background(if (selected) DiscoveryAccent else Color.Transparent))
-                }
-            }
-            Spacer(Modifier.weight(1f))
-            IconButton(onClick = { refresh() }, enabled = !loading) { Icon(Icons.Rounded.Refresh, "刷新动态", tint = DiscoveryInk) }
-            IconButton(onClick = onOpenAnnouncements) { Icon(Icons.Rounded.NotificationsNone, "消息通知", tint = DiscoveryInk) }
-        }
-        when {
-            loading && posts.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = DiscoveryPurple) }
-            error != null && posts.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { TextButton(onClick = { refresh() }) { Text("${error} · 点击重试") } }
-            posts.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(Modifier.padding(horizontal = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Rounded.PhotoCamera, null, tint = LiveStyle.muted, modifier = Modifier.size(46.dp))
-                    Text(if (following) "关注的人还没有发布动态" else "暂无动态", Modifier.padding(top = 14.dp), color = DiscoveryInk, fontSize = 17.sp, fontWeight = FontWeight.Medium)
-                    Text("发布一条动态，和大家分享此刻", Modifier.padding(top = 7.dp), color = DiscoveryMuted, fontSize = 13.sp, textAlign = TextAlign.Center)
-                }
-            }
-            else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
-                if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth(), color = DiscoveryPurple) }
-                if (error != null) item {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(error!!, Modifier.weight(1f), color = Color(0xFFB4233B), fontSize = 12.sp)
-                        TextButton(onClick = { if (pagingError) loadMore() else refresh() }, enabled = !loading) { Text("重试") }
+        QumiResponsiveContainer(metrics.feedMaxWidth) {
+            Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+                listOf("全部", "关注").forEachIndexed { index, label ->
+                    val selected = following == (index == 1)
+                    Column(
+                        Modifier.qumiPressClickable { following = index == 1 }
+                            .padding(start = if (index == 0) metrics.horizontalMargin + 4.dp else 24.dp, end = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            label,
+                            color = if (selected) DiscoveryInk else DiscoveryMuted,
+                            fontSize = 18.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        )
+                        Spacer(
+                            Modifier.padding(top = 4.dp).width(24.dp).height(3.dp)
+                                .clip(CircleShape)
+                                .background(if (selected) DiscoveryAccent else Color.Transparent),
+                        )
                     }
                 }
-                items(posts, key = { it.id }) { post ->
-                    val compactText = post.mediaPath == null && post.content.length <= 80
-                    Surface(Modifier.fillMaxWidth(), color = Color.Transparent) {
-                        Column(Modifier.clickable { detailPostId = post.id }.padding(horizontal = 4.dp, vertical = 8.dp)) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                                QumiUserAvatar(post.authorAvatar, post.username,
-                                    Modifier.size(40.dp).offset(y = 5.dp).clickable {
-                                        onOpenUser(post.userId.toString(), post.username)
-                                    })
-                                Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                                  Row(Modifier.fillMaxWidth().heightIn(min = 30.dp),
-                                      verticalAlignment = Alignment.CenterVertically) {
-                                    Text(post.username, Modifier.weight(1f), color = DiscoveryInk, fontSize = 16.sp,
-                                        fontWeight = FontWeight.SemiBold, maxLines = 1,
-                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = { refresh() }, enabled = !loading) { Icon(Icons.Rounded.Refresh, "刷新动态", tint = DiscoveryInk) }
+                IconButton(onClick = onOpenAnnouncements) { Icon(Icons.Rounded.NotificationsNone, "消息通知", tint = DiscoveryInk) }
+            }
+        }
+        QumiPullToRefreshBox(
+            isRefreshing = loading,
+            onRefresh = { refresh() },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) {
+            QumiResponsiveContainer(metrics.feedMaxWidth, modifier = Modifier.fillMaxSize()) {
+                when {
+                    loading && posts.isEmpty() -> QumiListSkeleton(
+                        count = 4,
+                        modifier = Modifier.padding(horizontal = metrics.horizontalMargin, vertical = 10.dp),
+                    )
+                    error != null && posts.isEmpty() -> Box(
+                        Modifier.fillMaxSize().padding(horizontal = metrics.horizontalMargin),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        QumiStatusCard(
+                            icon = Icons.Rounded.PhotoCamera,
+                            title = "动态加载失败",
+                            subtitle = error!!,
+                            actionLabel = "点击重试",
+                            onAction = { refresh() },
+                        )
+                    }
+                    posts.isEmpty() -> Box(
+                        Modifier.fillMaxSize().padding(horizontal = metrics.horizontalMargin),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        QumiStatusCard(
+                            icon = Icons.Rounded.PhotoCamera,
+                            title = if (following) "关注的人还没有发布动态" else "暂无动态",
+                            subtitle = "发布一条动态，和大家分享此刻",
+                            actionLabel = "立即发布",
+                            onAction = { composeOpen = true },
+                        )
+                    }
+                    else -> LazyColumn(
+                        Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = if (metrics.isTablet) metrics.horizontalMargin else 0.dp,
+                            top = if (metrics.isTablet) 10.dp else 8.dp,
+                            end = if (metrics.isTablet) metrics.horizontalMargin else 0.dp,
+                            bottom = 84.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(if (metrics.isTablet) 12.dp else 8.dp),
+                    ) {
+                        if (error != null) item {
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .padding(horizontal = if (metrics.isTablet) 0.dp else metrics.horizontalMargin)
+                                    .qumiCard(LiveStyle.radiusCard)
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(error!!, Modifier.weight(1f), color = Color(0xFFB4233B), fontSize = 13.sp)
+                                TextButton(onClick = { if (pagingError) loadMore() else refresh() }, enabled = !loading) { Text("重试") }
+                            }
+                        }
+                        items(posts, key = { it.id }) { post ->
+                            val compactText = post.mediaPath == null && post.content.length <= 80
+                            val cardModifier = if (metrics.isTablet) {
+                                Modifier.fillMaxWidth().qumiCard(LiveStyle.radiusLarge)
+                            } else {
+                                // 手机端采用通栏白底卡片，正文与媒体左对齐头像起始线，消除居中缩成一团的问题
+                                Modifier.fillMaxWidth().background(Color.White)
+                            }
+                            Column(
+                                cardModifier
+                                    .qumiPressClickable { detailPostId = post.id }
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                            ) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    QumiUserAvatar(
+                                        post.authorAvatar,
+                                        post.username,
+                                        Modifier.size(42.dp).qumiPressClickable {
+                                            onOpenUser(post.userId.toString(), post.username)
+                                        },
+                                    )
+                                    Text(
+                                        post.username,
+                                        Modifier.weight(1f).padding(start = 10.dp, end = 8.dp),
+                                        color = DiscoveryInk,
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    )
                                     val ownPost = post.userId == currentUserId
-                                    Row(Modifier.height(27.dp).clip(CircleShape)
-                                        .background(Brush.horizontalGradient(listOf(Color(0xFFDCCBFF), Color(0xFFF0E9FF))))
-                                        .clickable {
-                                            if (ownPost) onMessages()
-                                            else onMessageUser(post.userId.toString(), post.username, false)
-                                        }
-                                        .padding(start = 9.dp, end = 2.dp),
-                                        verticalAlignment = Alignment.CenterVertically) {
-                                        Text("私信", color = Color(0xFF6034B7), fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold)
+                                    Row(
+                                        Modifier.height(28.dp).clip(CircleShape)
+                                            .background(Brush.horizontalGradient(listOf(Color(0xFFE0D1FF), Color(0xFFF2ECFF))))
+                                            .qumiPressClickable {
+                                                if (ownPost) onMessages()
+                                                else onMessageUser(post.userId.toString(), post.username, false)
+                                            }
+                                            .padding(start = 10.dp, end = 3.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            if (ownPost) "消息" else "私信",
+                                            color = Color(0xFF6034B7),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
                                         Spacer(Modifier.width(5.dp))
-                                        Box(Modifier.size(23.dp).clip(CircleShape)
-                                            .background(Brush.verticalGradient(listOf(Color(0xFFEAD9FF), Color(0xFFC9A6FA)))),
-                                            contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Rounded.Chat, contentDescription = null,
-                                                tint = Color(0xFF7E42D7), modifier = Modifier.size(16.dp))
+                                        Box(
+                                            Modifier.size(22.dp).clip(CircleShape)
+                                                .background(Brush.verticalGradient(listOf(Color(0xFFEAD9FF), Color(0xFFC9A6FA)))),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(Icons.Rounded.Chat, contentDescription = null, tint = Color(0xFF7E42D7), modifier = Modifier.size(14.dp))
                                         }
                                     }
-                                  }
-                            if (post.content.isNotBlank()) Text(post.content,
-                                Modifier.padding(top = if (compactText) 3.dp else 6.dp),
-                                color = DiscoveryInk, fontSize = 15.sp, lineHeight = 22.sp)
-                            if (post.mediaPath != null) QumiMomentMedia(post, token,
-                                Modifier.padding(top = 7.dp)
-                                    .width(150.dp))
-                            Row(Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically) {
-                                Text(momentCommentTime(post.createdAt, momentNow), Modifier.weight(1f),
-                                    color = Color(0xFFB8B8C1), fontSize = 11.sp, maxLines = 1)
-                                TextButton(onClick = { toggleLike(post) }, enabled = busyPost == null,
-                                    modifier = Modifier.height(32.dp),
-                                    contentPadding = PaddingValues(horizontal = 7.dp)) {
-                                    Icon(if (post.isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, null, tint = if (post.isLiked) Color(0xFFE94B70) else DiscoveryMuted, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(5.dp)); Text("${post.likeCount}", color = DiscoveryMuted)
                                 }
-                                TextButton(onClick = { commentsFor = post },
-                                    modifier = Modifier.height(32.dp),
-                                    contentPadding = PaddingValues(horizontal = 7.dp)) {
-                                    Icon(Icons.Rounded.ChatBubbleOutline, contentDescription = null, tint = DiscoveryMuted, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(5.dp)); Text("${post.commentCount}", color = DiscoveryMuted)
+                                if (post.content.isNotBlank()) {
+                                    Text(
+                                        post.content,
+                                        Modifier.fillMaxWidth().padding(top = if (compactText) 8.dp else 10.dp),
+                                        color = DiscoveryInk,
+                                        fontSize = 15.sp,
+                                        lineHeight = 22.sp,
+                                    )
                                 }
-                            }
+                                if (post.mediaPath != null) {
+                                    QumiMomentMedia(
+                                        post,
+                                        token,
+                                        Modifier.padding(top = 10.dp).fillMaxWidth(0.66f).widthIn(max = 260.dp),
+                                    )
+                                }
+                                Row(
+                                    Modifier.fillMaxWidth().padding(top = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        momentCommentTime(post.createdAt, momentNow),
+                                        Modifier.weight(1f),
+                                        color = LiveStyle.muted,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                    )
+                                    TextButton(
+                                        onClick = { toggleLike(post) },
+                                        enabled = busyPost == null,
+                                        modifier = Modifier.height(34.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp),
+                                    ) {
+                                        Icon(
+                                            if (post.isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                            null,
+                                            tint = if (post.isLiked) Color(0xFFE94B70) else DiscoveryMuted,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("${post.likeCount}", color = DiscoveryMuted, fontSize = 13.sp)
+                                    }
+                                    TextButton(
+                                        onClick = { commentsFor = post },
+                                        modifier = Modifier.height(34.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.ChatBubbleOutline, contentDescription = null, tint = DiscoveryMuted, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("${post.commentCount}", color = DiscoveryMuted, fontSize = 13.sp)
+                                    }
                                 }
                             }
                         }
-                    }
-                    HorizontalDivider(color = Color(0xFFF0F0F3))
-                }
-                if (nextCursor.isNotBlank()) item {
-                    TextButton(onClick = { loadMore() }, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (loading) "正在加载…" else "加载更多")
+                        if (nextCursor.isNotBlank()) item {
+                            TextButton(onClick = { loadMore() }, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
+                                Text(if (loading) "正在加载…" else "加载更多")
+                            }
+                        }
                     }
                 }
             }
@@ -430,7 +614,7 @@ internal fun QumiMomentsScreen(token: String, currentUserId: Long,
       FloatingActionButton(
           onClick = { composeOpen = true },
           modifier = Modifier.offset { IntOffset(buttonX.roundToInt(), buttonY.roundToInt()) }
-              .size(42.dp)
+              .size(48.dp)
               .pointerInput(widthPx, heightPx) {
                   detectDragGestures { change, dragAmount ->
                       change.consume()
@@ -438,11 +622,11 @@ internal fun QumiMomentsScreen(token: String, currentUserId: Long,
                       buttonY = (buttonY + dragAmount.y).coerceIn(edgePx, (heightPx - buttonPx - edgePx).coerceAtLeast(edgePx))
                   }
               },
-          shape = RoundedCornerShape(9.dp),
+          shape = CircleShape,
           containerColor = DiscoveryAccent,
           contentColor = Color.White,
       ) {
-          Icon(Icons.Rounded.Add, "发布动态", modifier = Modifier.size(25.dp))
+          Icon(Icons.Rounded.Add, "发布动态", modifier = Modifier.size(26.dp))
       }
     }
     commentsFor?.let { post ->
@@ -629,33 +813,38 @@ internal fun QumiMomentCommentsSheet(token: String, post: MomentPost, onDismiss:
         }
     }
 
-    deleteTarget?.let { comment -> AlertDialog(
-        onDismissRequest = { if (!busy) deleteTarget = null },
-        title = { Text("删除这条评论？") },
-        text = { Text("删除后将从评论列表中移除。") },
-        confirmButton = { TextButton(enabled = !busy, onClick = {
-            busy = true
-            scope.launch {
-                runCatching { api.deleteMomentComment(token, post.id, comment.id) }
-                    .onSuccess { removed ->
-                        if (comment.parentId == null) {
-                            comments = comments.filterNot { it.id == comment.id }
-                            replies = replies - comment.id
-                        } else {
-                            replies = replies + (comment.parentId to replies[comment.parentId].orEmpty().filterNot { it.id == comment.id })
-                            comments = comments.map { if (it.id == comment.parentId)
-                                it.copy(replyCount = (it.replyCount - 1).coerceAtLeast(0)) else it }
+    deleteTarget?.let { comment ->
+        QumiConfirmSheet(
+            title = "删除这条评论？",
+            message = "删除后将从评论列表中移除。",
+            confirmLabel = if (busy) "处理中…" else "删除",
+            busy = busy,
+            destructive = true,
+            onDismiss = { if (!busy) deleteTarget = null },
+            onConfirm = {
+                busy = true
+                scope.launch {
+                    runCatching { api.deleteMomentComment(token, post.id, comment.id) }
+                        .onSuccess { removed ->
+                            if (comment.parentId == null) {
+                                comments = comments.filterNot { it.id == comment.id }
+                                replies = replies - comment.id
+                            } else {
+                                replies = replies + (comment.parentId to replies[comment.parentId].orEmpty().filterNot { it.id == comment.id })
+                                comments = comments.map {
+                                    if (it.id == comment.parentId) it.copy(replyCount = (it.replyCount - 1).coerceAtLeast(0)) else it
+                                }
+                            }
+                            visibleCount = (visibleCount - removed).coerceAtLeast(0)
+                            deleteTarget = null
+                            onCountChanged(-removed)
                         }
-                        visibleCount = (visibleCount - removed).coerceAtLeast(0)
-                        deleteTarget = null
-                        onCountChanged(-removed)
-                    }
-                    .onFailure { actionError = it.message ?: "删除失败，请重试" }
-                busy = false
-            }
-        }) { Text(if (busy) "处理中" else "删除") } },
-        dismissButton = { TextButton(enabled = !busy, onClick = { deleteTarget = null }) { Text("取消") } },
-    ) }
+                        .onFailure { actionError = it.message ?: "删除失败，请重试" }
+                    busy = false
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -714,54 +903,98 @@ internal fun QumiUserSearchScreen(token: String, onBack: () -> Unit, onOpenUser:
             followBusy = false
         }
     }
-    Column(Modifier.fillMaxSize().background(Color.White)) {
-        Row(Modifier.fillMaxWidth().height(64.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack, modifier = Modifier.size(52.dp)) { Icon(Icons.Rounded.ArrowBack, "返回", tint = DiscoveryInk) }
-            Text("搜索", Modifier.weight(1f), color = DiscoveryInk, fontSize = 20.sp, textAlign = TextAlign.Center)
-            Spacer(Modifier.width(52.dp))
-        }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).height(52.dp)
-            .clip(RoundedCornerShape(28.dp)).background(Color(0xFFF4F4F6)).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.Search, null, tint = DiscoveryPurple)
-            BasicTextField(value = query, onValueChange = { query = it; searched = false }, modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
-                singleLine = true, textStyle = androidx.compose.ui.text.TextStyle(color = DiscoveryInk, fontSize = 16.sp),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                decorationBox = { innerTextField ->
-                    Box {
-                        if (query.isEmpty()) Text("输入 ID 或昵称", color = Color(0xFFB7B8BE), fontSize = 16.sp)
-                        innerTextField()
+    val metrics = rememberQumiLayoutMetrics()
+    Column(Modifier.fillMaxSize().background(DiscoveryCanvas)) {
+        QumiScreenHeader("搜索用户", onBack)
+        Box(Modifier.weight(1f).padding(horizontal = metrics.horizontalMargin, vertical = 12.dp)) {
+            QumiResponsiveContainer(metrics.feedMaxWidth) {
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().height(52.dp)
+                            .qumiCard(26.dp)
+                            .padding(start = 14.dp, end = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.Search, null, tint = DiscoveryPurple)
+                        BasicTextField(
+                            value = query,
+                            onValueChange = { query = it; searched = false },
+                            modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
+                            singleLine = true,
+                            textStyle = androidx.compose.ui.text.TextStyle(color = DiscoveryInk, fontSize = 15.sp),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            decorationBox = { innerTextField ->
+                                Box {
+                                    if (query.isEmpty()) Text("输入现场号或昵称", color = LiveStyle.muted, fontSize = 15.sp)
+                                    innerTextField()
+                                }
+                            },
+                            keyboardActions = KeyboardActions(onSearch = { search() }),
+                        )
+                        Button(
+                            onClick = { search() },
+                            enabled = query.isNotBlank() && !loading,
+                            modifier = Modifier.height(40.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(containerColor = DiscoveryPurple),
+                        ) { Text(if (loading) "搜索中" else "搜索") }
                     }
-                },
-                keyboardActions = KeyboardActions(onSearch = { search() }))
-            Button(onClick = { search() }, enabled = query.isNotBlank() && !loading,
-                modifier = Modifier.height(40.dp), contentPadding = PaddingValues(horizontal = 16.dp), shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(containerColor = DiscoveryPurple)) { Text(if (loading) "搜索中" else "搜索") }
-        }
-        if (!searched) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("搜索用户 ID 或昵称", color = DiscoveryMuted, fontSize = 14.sp)
-        } else if (loading) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = DiscoveryPurple)
-        } else if (error != null || results.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(error ?: "没有找到相关用户", color = DiscoveryMuted, fontSize = 14.sp)
-        } else {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                results.forEach { user ->
-                    Row(Modifier.fillMaxWidth().clickable { onOpenUser(user.id.toString(), user.username) }
-                        .padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(48.dp).clip(CircleShape).background(LiveStyle.accentSoft), contentAlignment = Alignment.Center) {
-                            Text(user.username.take(1), color = DiscoveryPurple, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                    when {
+                        !searched -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            QumiStatusCard(
+                                icon = Icons.Rounded.Search,
+                                title = "搜索用户",
+                                subtitle = "输入对方 6 位现场号或昵称查找用户",
+                            )
                         }
-                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                            Text(user.username, color = DiscoveryInk, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                            Text("ID ${user.id}${user.description?.let { " · $it" } ?: ""}", color = DiscoveryMuted, fontSize = 12.sp, maxLines = 1)
+                        loading -> QumiListSkeleton(count = 4)
+                        error != null || results.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            QumiStatusCard(
+                                icon = Icons.Rounded.Search,
+                                title = error ?: "没有找到相关用户",
+                                subtitle = "请核对现场号或尝试其他关键词",
+                                actionLabel = if (error != null) "重试" else null,
+                                onAction = if (error != null) { { search() } } else null,
+                            )
                         }
-                        TextButton(onClick = { toggleFollow(user) }, enabled = !followBusy) {
-                            Text(if (user.isFollowing) "已关注" else "关注", color = DiscoveryPurple, fontSize = 13.sp)
+                        else -> LazyColumn(Modifier.fillMaxSize().qumiCard(LiveStyle.radiusLarge)) {
+                            items(results, key = { it.id }) { user ->
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .qumiPressClickable { onOpenUser(user.id.toString(), user.username) }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(
+                                        Modifier.size(46.dp).clip(CircleShape).background(LiveStyle.accentSoft),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(user.username.take(1), color = DiscoveryPurple, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                                        Text(user.username, color = DiscoveryInk, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            "ID ${user.id}${user.description?.let { " · $it" } ?: ""}",
+                                            color = DiscoveryMuted,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                    TextButton(onClick = { toggleFollow(user) }, enabled = !followBusy) {
+                                        Text(if (user.isFollowing) "已关注" else "关注", color = DiscoveryPurple, fontSize = 13.sp)
+                                    }
+                                    TextButton(onClick = { onMessageUser(user.id.toString(), user.username) }) {
+                                        Text("私信", color = DiscoveryPurple, fontSize = 13.sp)
+                                    }
+                                    TextButton(onClick = { onBlockUser(user.id) }) {
+                                        Text("屏蔽", color = DiscoveryMuted, fontSize = 13.sp)
+                                    }
+                                }
+                                HorizontalDivider(Modifier.padding(horizontal = 14.dp), thickness = .6.dp, color = LiveStyle.line)
+                            }
                         }
-                        TextButton(onClick = { onMessageUser(user.id.toString(), user.username) }) { Text("私信", color = DiscoveryPurple, fontSize = 13.sp) }
-                        TextButton(onClick = { onBlockUser(user.id) }) { Text("屏蔽", color = DiscoveryMuted, fontSize = 13.sp) }
                     }
-                    HorizontalDivider(color = Color(0xFFF1F1F4))
                 }
             }
         }

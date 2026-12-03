@@ -35,7 +35,7 @@ internal fun DemoCallOverlay(controller: DemoCallSession, ownName: String, ownAv
         var gift by remember { mutableStateOf<Gift?>(null) }
         var nonce by remember { mutableIntStateOf(0) }
         var gifts by remember { mutableStateOf(demoGiftCatalog) }
-        LaunchedEffect(Unit) { runCatching { LivePlatformApi().giftCatalog() }.onSuccess { if (it.isNotEmpty()) gifts = it } }
+        LaunchedEffect(Unit) { runCatching { LivePlatformApi().giftCatalog() }.onSuccess { gifts = mergeDemoGiftCatalog(it) } }
         LaunchedEffect(active) {
             delay(2500); connected = true
             val started = SystemClock.elapsedRealtime()

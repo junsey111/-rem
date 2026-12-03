@@ -36,6 +36,7 @@ const frontendWhiteList = [
   '/email_user/register', // 注册，这个接口是post的
   '/alipay/notify', // 支付宝服务端异步支付通知，由路由内验签
   '/verification/callback', // Service adapter HMAC verified by the callback route.
+  '/srs/hook', // SRS internal publish callbacks authenticate with MEDIA_AUTH_KEY.
 ];
 
 // 后台的所有接口都需要判断token，除了白名单内的不需要token

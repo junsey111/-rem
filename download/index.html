@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#7044d8">
+  <meta name="description" content="下载现场 Android 客户端，或直接打开网页版。自动识别设备，由你选择打开方式。">
+  <title>下载现场 · 选择你的打开方式</title>
+  <link rel="icon" type="image/png" href="./assets/app-icon.png">
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+    <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M5 16v4h14v-4"/></symbol>
+    <symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5 5 13 0 18-5-5-5-13 0-18Z"/></symbol>
+    <symbol id="phone" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M10 18h4"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="chevron" viewBox="0 0 24 24"><path d="m8 5 7 7-7 7"/></symbol>
+  </svg>
+
+  <div class="page">
+    <header class="header">
+      <a class="brand" href="./" aria-label="现场下载页">
+        <img src="./assets/app-icon.png" width="44" height="44" alt="">
+        <span>现场</span>
+      </a>
+      <span class="header-label">客户端下载</span>
+    </header>
+
+    <main class="main">
+      <section class="intro" aria-labelledby="page-title">
+        <img class="hero-icon" src="./assets/app-icon.png" width="96" height="96" alt="现场 App 图标">
+        <h1 id="page-title">精彩现场，<br>随时加入。</h1>
+        <p class="intro-copy">喜欢的直播、有趣的动态、想聊的人。<br>下载 App，或在浏览器里直接打开。</p>
+        <ul class="features" aria-label="应用功能">
+          <li><svg class="icon"><use href="#check"/></svg>看直播</li>
+          <li><svg class="icon"><use href="#check"/></svg>发动态</li>
+          <li><svg class="icon"><use href="#check"/></svg>聊天互动</li>
+        </ul>
+      </section>
+
+      <section class="choices" aria-labelledby="choices-title">
+        <div class="choices-heading">
+          <h2 id="choices-title">选择打开方式</h2>
+          <p id="device-label">选择适合你的设备版本</p>
+        </div>
+
+        <div class="platforms" role="group" aria-label="安装版本">
+          <button type="button" data-platform="android" aria-pressed="true">Android</button>
+          <button type="button" data-platform="ios" aria-pressed="false">iPhone / iPad</button>
+        </div>
+
+        <div id="browser-guide" class="browser-guide" hidden>
+          <strong id="browser-guide-title">请在系统浏览器中下载</strong>
+          <p id="browser-guide-copy"></p>
+          <button id="copy-link" type="button">复制本页链接</button>
+        </div>
+
+        <div class="download-option">
+          <div class="option-heading">
+            <div class="option-symbol"><svg class="icon"><use href="#phone"/></svg></div>
+            <div><h3 id="download-title">Android 客户端</h3><p id="download-meta">正在获取最新版本…</p></div>
+          </div>
+          <a id="download-button" class="button primary" aria-disabled="true" tabindex="-1">
+            <svg class="icon"><use href="#download"/></svg><span id="download-label">正在获取安装包…</span>
+          </a>
+          <p id="download-note" class="option-note" aria-live="polite">安装前，请确认设备有足够的存储空间。</p>
+          <button id="retry-download" class="text-button" type="button" hidden>重新获取安装包</button>
+        </div>
+
+        <div class="web-option">
+          <div class="option-heading">
+            <div class="option-symbol web-symbol"><svg class="icon"><use href="#globe"/></svg></div>
+            <div><h3>网页版</h3><p>无需安装，直接打开</p></div>
+          </div>
+          <a id="web-button" class="button secondary" aria-disabled="true" tabindex="-1">
+            <span>前往网页版</span><svg class="icon"><use href="#arrow"/></svg>
+          </a>
+          <p id="web-note" class="option-note">使用浏览器登录你的现场账号。</p>
+        </div>
+
+        <details id="install-help" class="install-help">
+          <summary>安装遇到问题？<svg class="icon"><use href="#chevron"/></svg></summary>
+          <div id="install-help-copy"></div>
+        </details>
+        <noscript><p class="browser-guide">请开启 JavaScript 以自动识别设备和获取最新下载地址。</p></noscript>
+      </section>
+    </main>
+
+    <footer class="footer"><span>现场 · 直播与社交</span><span>由你选择，随时加入</span></footer>
+    <p id="notice" class="notice" role="status" hidden></p>
+  </div>
+</body>
+</html>

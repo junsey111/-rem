@@ -58,19 +58,23 @@ internal fun DemoDirectChatScreen(state: DemoChatState, ownName: String, ownAvat
     var effectNonce by remember { mutableIntStateOf(0) }
     var videoChoice by remember { mutableStateOf(false) }
     var profileId by remember(state) { mutableStateOf<Long?>(null) }
+    var demoProfilePeer by remember(state) { mutableStateOf<DemoProfile?>(null) }
     var profileLoading by remember(state) { mutableStateOf(false) }
     fun openPeerProfile() {
         if (profileLoading) return
         val id = peerId?.toLongOrNull()?.takeIf { it > 0 }
         if (id != null) { profileId = id; return }
+        val fallbackPeer = state.peer ?: demoProfiles.first()
+        // 离线演示标识（demo_<publicId>）直接展示本地演示主播主页，避免服务端无数据时报错弹窗
+        if (peerId?.startsWith("demo_") == true) { demoProfilePeer = fallbackPeer; return }
         scope.launch {
             profileLoading = true
             try {
-                val publicId = (state.peer ?: demoProfiles.first()).publicId
-                profileId = LivePlatformApi().searchUsers(token, publicId.toString()).firstOrNull { it.publicId == publicId }?.id
-                    ?: error("演示资料暂不可用，请稍后重试")
+                val found = LivePlatformApi().searchUsers(token, fallbackPeer.publicId.toString())
+                    .firstOrNull { it.publicId == fallbackPeer.publicId }?.id
+                if (found != null) profileId = found else demoProfilePeer = fallbackPeer
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-            catch (failure: Exception) { notice = failure.message ?: "资料加载失败" }
+            catch (_: Exception) { demoProfilePeer = fallbackPeer }
             finally { profileLoading = false }
         }
     }
@@ -162,6 +166,11 @@ internal fun DemoDirectChatScreen(state: DemoChatState, ownName: String, ownAvat
     }
     profileId?.let { id -> DirectChatProfile(token, id, ownId,
         if (id == ownId) ownName else state.name, onBack = { profileId = null }) }
+    demoProfilePeer?.let { peer ->
+        Dialog(onDismissRequest = { demoProfilePeer = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            DemoHostProfileScreen(profile = peer, onBack = { demoProfilePeer = null })
+        }
+    }
     notice?.let { AlertDialog(onDismissRequest = { notice = null }, title = { Text("温馨提示") }, text = { Text(it) }, confirmButton = { TextButton(onClick = { notice = null }) { Text("知道了") } }) }
     preview?.let { message -> Dialog(onDismissRequest = { preview = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {

@@ -1,6 +1,5 @@
 package cn.liveroom.app
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -21,7 +20,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -66,11 +64,11 @@ internal fun DirectChatLayout(
                 Text(if (sending) "发送中" else "发送", fontSize = 13.sp)
             }
         }
-        Row(Modifier.fillMaxWidth().height(58.dp).padding(horizontal = 24.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        // 底栏与小秘书页共用 38dp 紧凑圆形工具栏，避免礼盒图标显得过大
+        Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 24.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             QumiSecretaryTool(Icons.Rounded.PhoneInTalk, "语音通话", Color(0xFF6347E9), Color(0xFFEFEAFF), enabled && !sending, onVoice)
             QumiSecretaryTool(Icons.Rounded.Videocam, "视频通话", Color(0xFF3B6BE8), Color(0xFFE9F0FF), enabled && !sending, onVideo)
-            Image(painterResource(R.drawable.qumi_chat_gift), "送礼", contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                modifier = Modifier.size(46.dp).clickable(enabled = enabled && !sending, onClick = onGift))
+            QumiChatGiftTool(enabled = enabled && !sending, onClick = onGift)
             QumiSecretaryTool(Icons.Rounded.Mood, "表情", Color(0xFF6F628D), Color(0xFFF4F2F9), onClick = onEmoji)
             QumiSecretaryTool(Icons.Rounded.AddCircleOutline, "图片和视频", Color(0xFF6F628D), Color(0xFFF4F2F9), onClick = onMore)
         }

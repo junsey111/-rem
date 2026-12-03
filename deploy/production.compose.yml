@@ -1,0 +1,58 @@
+services:
+  public-gateway:
+    image: nginx:1.28-alpine
+    restart: unless-stopped
+    ports:
+      - "80:8080"
+      - "4310:8080"
+    volumes:
+      - ./deploy/production-nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./third_party/billd-live/dist:/usr/share/nginx/html:ro
+    depends_on:
+      - billd-live-server
+  mysql:
+    command: [--innodb-buffer-pool-size=64M, --performance-schema=OFF, --max-connections=80]
+    environment:
+      MYSQL_PASSWORD: ${BILLD_MYSQL_PASSWORD:?Set BILLD_MYSQL_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${BILLD_MYSQL_ROOT_PASSWORD:?Set BILLD_MYSQL_ROOT_PASSWORD}
+  redis:
+    volumes:
+      - billd-redis:/data
+    command: [redis-server, --appendonly, 'yes']
+  billd-live-server:
+    environment:
+      MYSQL_PASSWORD: ${BILLD_MYSQL_PASSWORD:?Set BILLD_MYSQL_PASSWORD}
+    volumes:
+      - billd-state:/var/lib/billd
+      - billd-public:/app/dist/public
+      - billd-upload:/app/dist/upload
+  revenue-mysql:
+    command: [--transaction-isolation=READ-COMMITTED, --innodb-buffer-pool-size=64M, --performance-schema=OFF, --max-connections=80]
+  revenue-migrate:
+    volumes:
+      - ./.tools/revenue-migrations:/app/migrations:ro
+  revenue-api:
+    command: [/usr/local/bin/api]
+  revenue-redis:
+    volumes:
+      - revenue-redis:/data
+    command: [redis-server, --appendonly, 'yes']
+  revenue-kafka:
+    volumes:
+      - revenue-kafka:/tmp/kraft-combined-logs
+    environment:
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+    networks:
+      revenue_private:
+        aliases: [kafka]
+  livekit:
+    command: [--config, /etc/livekit.yaml]
+    volumes:
+      - ./deploy/livekit.production.yaml:/etc/livekit.yaml:ro
+volumes:
+  billd-state:
+  billd-public:
+  billd-upload:
+  billd-redis:
+  revenue-redis:
+  revenue-kafka:

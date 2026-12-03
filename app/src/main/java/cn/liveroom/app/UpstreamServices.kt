@@ -6,6 +6,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
 import java.net.URLEncoder
 import java.util.UUID
@@ -24,6 +25,21 @@ data class UpstreamServices(
     val openImApiUrl: String = BuildConfig.OPENIM_API_URL,
     val openImWsUrl: String = BuildConfig.OPENIM_WS_URL,
 )
+
+/** 剥离 API URL 中的路径前缀（如 /backend），仅返回供 Socket.IO 使用的 scheme://host[:port]。 */
+internal fun resolveSocketIoOrigin(baseUrl: String): String {
+    val uri = runCatching { URI(baseUrl.trim()) }.getOrNull()
+        ?: throw IllegalArgumentException("Socket.IO 地址格式无效")
+    val scheme = uri.scheme?.lowercase()
+    require(scheme == "http" || scheme == "https") { "Socket.IO 仅支持 http/https 协议" }
+    val host = uri.host
+    require(!host.isNullOrBlank()) { "Socket.IO 地址缺少主机名" }
+    return if (uri.port > 0) "$scheme://$host:${uri.port}" else "$scheme://$host"
+}
+
+/** 优先使用 APK 构建期绑定的服务端地址，客户端未配置时再回退服务端返回地址。 */
+internal fun resolveConfiguredServiceUrl(serverUrl: String, configuredUrl: String): String =
+    configuredUrl.trim().ifBlank { serverUrl.trim() }
 
 data class UserSession(val id: Long, val username: String, val token: String, val publicId: Long = id, val avatar: String? = null)
 data class BilldRoom(val roomId: String, val title: String, val host: String, val creatorId: Long,
@@ -428,9 +444,9 @@ class LivePlatformApi(private val baseUrl: String = BuildConfig.BILLD_API_URL) {
             connection.outputStream.use { it.write(upload.bytes) }
             val status = connection.responseCode
             val raw = (if (status in 200..299) connection.inputStream else connection.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
-            val root = runCatching { JSONObject(raw) }.getOrElse { JSONObject() }
-            if (status !in 200..299) throw PlatformHttpException(status, root.optString("message").ifBlank { "发送失败，请重试" })
-            return root.getJSONObject("data")
+            val root = runCatching { JSONObject(raw) }.getOrNull()
+            if (status !in 200..299) throw PlatformHttpException(status, uploadHttpErrorMessage(status, root, "发送失败，请重试"))
+            return (root ?: error("服务端返回格式异常，请稍后重试")).getJSONObject("data")
         } finally { connection.disconnect() }
     }
 
@@ -480,9 +496,9 @@ class LivePlatformApi(private val baseUrl: String = BuildConfig.BILLD_API_URL) {
             connection.outputStream.use { it.write(bytes) }
             val status = connection.responseCode
             val raw = (if (status in 200..299) connection.inputStream else connection.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
-            val root = runCatching { JSONObject(raw) }.getOrElse { JSONObject() }
-            if (status !in 200..299) throw PlatformHttpException(status, root.optString("message").ifBlank { "图片上传失败" })
-            val data = root.getJSONObject("data")
+            val root = runCatching { JSONObject(raw) }.getOrNull()
+            if (status !in 200..299) throw PlatformHttpException(status, uploadHttpErrorMessage(status, root, "图片上传失败"))
+            val data = (root ?: error("服务端返回格式异常，请稍后重试")).getJSONObject("data")
             val row = data.getJSONObject("evidence")
             ReportEvidence(row.getString("id"), data.getString("reference"), row.getString("path"), row.optLong("bytes"), row.optInt("width"), row.optInt("height"))
         } finally { connection.disconnect() }
@@ -871,7 +887,11 @@ class LivePlatformApi(private val baseUrl: String = BuildConfig.BILLD_API_URL) {
 
     suspend fun liveKitToken(token: String, liveSessionId: Long, matchId: Long? = null): LiveKitCredentials = withContext(Dispatchers.IO) {
         val data = request("/livekit/token", "POST", token, JSONObject().put("live_session_id", liveSessionId).apply { if (matchId != null) put("match_id", matchId) })
-        LiveKitCredentials(data.optString("url"), data.optString("token")).also {
+        // 优先使用 APK 构建期绑定的 LiveKit 入口，避免新服环境变量残留旧 IP 或内网地址
+        LiveKitCredentials(
+            url = resolveConfiguredServiceUrl(data.optString("url"), BuildConfig.LIVEKIT_URL),
+            token = data.optString("token"),
+        ).also {
             check(it.url.isNotBlank() && it.token.isNotBlank()) { "LiveKit token 响应不完整" }
         }
     }
@@ -974,16 +994,58 @@ class LivePlatformApi(private val baseUrl: String = BuildConfig.BILLD_API_URL) {
     }
 
     private fun uploadCoverImage(token: String, bytes: ByteArray, path: String): String {
-        require(bytes.size <= 3*1024*1024){"图片不能超过 3MB"}
-        val connection=URL("${baseUrl.trimEnd('/')}$path").openConnection() as HttpURLConnection
-        return try{connection.requestMethod="PUT";connection.connectTimeout=8000;connection.readTimeout=15000;connection.doOutput=true
-            connection.setRequestProperty("Authorization","Bearer $token");connection.setRequestProperty("Content-Type","application/octet-stream")
-            connection.outputStream.use{it.write(bytes)}
-            val status=connection.responseCode
-            val raw=(if(status in 200..299)connection.inputStream else connection.errorStream)?.bufferedReader()?.use{it.readText()}.orEmpty()
-            val result=JSONObject(raw);if(status !in 200..299)throw PlatformHttpException(status,result.optString("message","上传失败"))
-            result.getJSONObject("data").getString("cover_path")
-        }finally{connection.disconnect()}
+        require(bytes.isNotEmpty()) { "请选择有效图片" }
+        require(bytes.size <= 3 * 1024 * 1024) { "图片不能超过 3MB" }
+        val connection = URL("${baseUrl.trimEnd('/')}$path").openConnection() as HttpURLConnection
+        return try {
+            connection.requestMethod = "PUT"
+            connection.connectTimeout = 8_000
+            connection.readTimeout = 20_000
+            connection.instanceFollowRedirects = false
+            connection.doOutput = true
+            connection.setFixedLengthStreamingMode(bytes.size)
+            connection.setRequestProperty("Authorization", "Bearer $token")
+            connection.setRequestProperty("Content-Type", "application/octet-stream")
+            connection.setRequestProperty("Accept", "application/json")
+            connection.outputStream.use { it.write(bytes) }
+            val status = connection.responseCode
+            val raw = (if (status in 200..299) connection.inputStream else connection.errorStream)
+                ?.bufferedReader()?.use { it.readText() }.orEmpty()
+            parseCoverUploadResponse(status, raw)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    internal companion object {
+        /** 按状态码与响应 JSON 提取清晰的中文上传错误文案，避免代理返回 HTML 时暴露解析异常。 */
+        internal fun uploadHttpErrorMessage(status: Int, root: JSONObject?, defaultMessage: String): String {
+            val serverMessage = root?.optString("message")?.ifBlank { root.optString("msg") }?.takeIf { it.isNotBlank() }
+            if (serverMessage != null) return serverMessage
+            return when (status) {
+                401 -> "登录已失效，请重新登录"
+                403 -> "没有上传权限"
+                404 -> "上传接口不存在，请确认服务端已更新"
+                405 -> "上传请求方式不受支持，请检查代理配置"
+                413 -> "文件体积超过服务器限制，请换一个小一点的文件重试"
+                415 -> "文件格式不受支持"
+                429 -> "上传过于频繁，请稍后重试"
+                in 500..599 -> "服务器暂时不可用（HTTP $status），请稍后重试"
+                else -> "$defaultMessage（HTTP $status）"
+            }
+        }
+
+        /** 安全解析封面上传 HTTP 响应，防止反向代理返回 HTML 错误页（如 413/502/404）时直接抛出 JSONException。 */
+        internal fun parseCoverUploadResponse(status: Int, raw: String): String {
+            val root = runCatching { JSONObject(raw) }.getOrNull()
+            if (status !in 200..299) {
+                throw PlatformHttpException(status, uploadHttpErrorMessage(status, root, "封面上传失败"))
+            }
+            val parsed = root ?: error("封面上传服务返回了非 JSON 页面，请检查服务地址或代理设置")
+            val coverPath = parsed.optJSONObject("data")?.optString("cover_path").orEmpty()
+            check(coverPath.isNotBlank()) { parsed.optString("message").ifBlank { "上传完成但未返回封面地址" } }
+            return coverPath
+        }
     }
 
     suspend fun myLiveCover(token: String): String? = withContext(Dispatchers.IO) {
@@ -1021,13 +1083,13 @@ class LivePlatformApi(private val baseUrl: String = BuildConfig.BILLD_API_URL) {
             connection.outputStream.use { it.write(bytes) }
             val status = connection.responseCode
             val raw = (if (status in 200..299) connection.inputStream else connection.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
-            val root = runCatching { JSONObject(raw) }.getOrElse { JSONObject() }
+            val root = runCatching { JSONObject(raw) }.getOrNull()
             if (status !in 200..299) {
-                val message = root.optString("message").ifBlank { "上传失败" }
-                if (root.optString("settlement") == "UNAVAILABLE") throw SettlementUnavailableException(message)
+                val message = uploadHttpErrorMessage(status, root, "上传失败")
+                if (root?.optString("settlement") == "UNAVAILABLE") throw SettlementUnavailableException(message)
                 throw PlatformHttpException(status, message)
             }
-            root.getJSONObject("data")
+            (root ?: error("服务端返回格式异常，请稍后重试")).getJSONObject("data")
         } finally { connection.disconnect() }
     }
 
@@ -1083,10 +1145,17 @@ class LivePlatformApi(private val baseUrl: String = BuildConfig.BILLD_API_URL) {
 
     suspend fun openImSession(token: String): OpenImCredentials = withContext(Dispatchers.IO) {
         val data = request("/openim/session", "POST", token, JSONObject())
+        // 优先使用 APK 构建期绑定的 OpenIM 地址，防止服务端下发旧地址或容器内网地址
         OpenImCredentials(
-            data.optString("user_id"), data.optString("token"),
-            data.optString("api_url"), data.optString("ws_url"),
-        )
+            userId = data.optString("user_id"),
+            token = data.optString("token"),
+            apiUrl = resolveConfiguredServiceUrl(data.optString("api_url"), BuildConfig.OPENIM_API_URL),
+            wsUrl = resolveConfiguredServiceUrl(data.optString("ws_url"), BuildConfig.OPENIM_WS_URL),
+        ).also {
+            check(it.userId.isNotBlank() && it.token.isNotBlank() && it.apiUrl.isNotBlank() && it.wsUrl.isNotBlank()) {
+                "OpenIM 会话响应不完整"
+            }
+        }
     }
 
     private fun request(path: String, method: String = "GET", token: String? = null, body: JSONObject? = null): JSONObject =
@@ -1146,16 +1215,26 @@ class LivePlatformApi(private val baseUrl: String = BuildConfig.BILLD_API_URL) {
 /** Registers a live room in Billd's Socket.IO directory and stays connected until the host ends it. */
 class BilldRoomRegistration(private val baseUrl: String = BuildConfig.BILLD_API_URL) {
     private var socket: Socket? = null
+    var onEnded: ((forced: Boolean, reason: String) -> Unit)? = null
 
     suspend fun register(token: String, userId: Long, username: String, roomId: String,
         draft: RoomCreateConfig) {
-        val activeSocket = IO.socket(baseUrl, IO.Options.builder()
+        // 仅使用域名 origin 连接 /socket.io/，避免 /backend 被当作 namespace 且兼容新服 WebSocket 升级
+        val activeSocket = IO.socket(resolveSocketIoOrigin(baseUrl), IO.Options.builder()
             .setAuth(mapOf("token" to token))
             .setReconnection(false)
             .build())
         socket = activeSocket
         suspendCancellableCoroutine { continuation ->
             val finished = AtomicBoolean(false)
+            activeSocket.on("liveForceEnded") { args ->
+                val data = args.firstOrNull() as? JSONObject ?: JSONObject()
+                onEnded?.invoke(true, data.optString("reason").ifBlank { "管理员已将本场直播强制下播" })
+            }
+            activeSocket.on("liveEnded") { args ->
+                val data = args.firstOrNull() as? JSONObject ?: JSONObject()
+                onEnded?.invoke(false, data.optString("reason").ifBlank { "直播已结束" })
+            }
             activeSocket.once(Socket.EVENT_CONNECT) {
                 val payload = JSONObject()
                     .put("roomId", roomId)
@@ -1188,6 +1267,7 @@ class BilldRoomRegistration(private val baseUrl: String = BuildConfig.BILLD_API_
     }
 
     fun close() {
+        onEnded = null
         socket?.let {
             it.emit("leave", JSONObject())
             it.disconnect()

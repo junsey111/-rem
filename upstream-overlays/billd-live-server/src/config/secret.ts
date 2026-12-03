@@ -33,6 +33,7 @@ export const OPENIM_WS_URL = process.env.OPENIM_WS_URL || 'ws://10.0.2.2:10001';
 export const OPENIM_SUPPORT_USER_ID = process.env.OPENIM_SUPPORT_USER_ID || '';
 export const OPENIM_SUPPORT_NICKNAME = process.env.OPENIM_SUPPORT_NICKNAME || '客服';
 export const OPENIM_DM_MEDIA_DIR = process.env.OPENIM_DM_MEDIA_DIR || '';
+export const MOMENT_MEDIA_DIR = process.env.MOMENT_MEDIA_DIR || '';
 export const FCM_SERVICE_ACCOUNT_JSON = process.env.FCM_SERVICE_ACCOUNT_JSON || '';
 export const SMS_ENABLED = process.env.SMS_ENABLED === 'true';
 export const SMS_PROVIDER_URL = process.env.SMS_PROVIDER_URL || '';

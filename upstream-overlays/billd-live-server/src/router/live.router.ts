@@ -18,9 +18,13 @@ liveRouter.get('/list', async (ctx, next) => {
     } catch {}
     return { data, owner };
   });
+  const ownerId = (owner: unknown) => {
+    const value = Number(owner);
+    return Number.isSafeInteger(value) && value > 0 ? value : null;
+  };
   const owners = parsed
-    .map((row) => row.owner)
-    .filter((id) => Number.isSafeInteger(id) && id > 0);
+    .map((row) => ownerId(row.owner))
+    .filter((id): id is number => id !== null);
   const covers: any[] = owners.length
     ? await Cover.findAll({
         attributes: ['user_id'],
@@ -30,7 +34,9 @@ liveRouter.get('/list', async (ctx, next) => {
   const available = new Set(covers.map((cover) => Number(cover.user_id)));
   const rows = parsed.map(({ data, owner }) => ({
     ...data,
-    cover_path: available.has(owner) ? `/live/covers/${owner}` : null,
+    room_id: ownerId(owner) === null ? null : String(100000 + ownerId(owner)!),
+    cover_path: ownerId(owner) !== null && available.has(ownerId(owner)!)
+      ? `/live/covers/${ownerId(owner)}` : null,
   }));
   successHandler({ ctx, data: { count: result.count, rows } });
   await next();
